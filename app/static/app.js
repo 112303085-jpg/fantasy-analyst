@@ -1,0 +1,271 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const CAT_LABEL = { "FG%": "FG%", "FT%": "FT%", "3PTM": "3PTM", PTS: "PTS", REB: "REB", AST: "AST", ST: "ST", BLK: "BLK", TO: "TO" };
+const CATS = Object.keys(CAT_LABEL);
+const STATUS_TW = { O: "缺陣", INJ: "受傷", GTD: "每日觀察", DTD: "每日觀察", SUSP: "禁賽", NA: "無法出賽" };
+
+const state = { me: null, leagues: [], leagueKey: null, data: null, settings: null, tab: "overview", busy: false };
+
+function store(key, val) {
+  try { if (val === undefined) return localStorage.getItem(key); localStorage.setItem(key, val); } catch (e) { return null; }
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: "same-origin", headers: { "Content-Type": "application/json" }, ...opts });
+  if (r.status === 401) { showLogin(); throw new Error("請先登入"); }
+  if (!r.ok) {
+    let msg = `伺服器錯誤（${r.status}）`;
+    try { msg = (await r.json()).detail || msg; } catch (e) { /* 保留預設訊息 */ }
+    throw new Error(msg);
+  }
+  return r.json();
+}
+
+function showLogin() {
+  $("loginView").hidden = false; $("appView").hidden = true; $("topActions").hidden = true;
+}
+
+async function init() {
+  state.me = await api("/api/me");
+  if (!state.me.logged_in) return showLogin();
+  $("loginView").hidden = true; $("appView").hidden = false; $("topActions").hidden = false;
+  const { leagues } = await api("/api/leagues");
+  state.leagues = leagues;
+  const sel = $("leagueSelect");
+  sel.innerHTML = leagues.map((l) => `<option value="${esc(l.league_key)}">${esc(l.name)}</option>`).join("");
+  if (!leagues.length) { showError("這個 Yahoo 帳號目前沒有 NBA 聯盟。"); return; }
+  const saved = store("fa_league");
+  state.leagueKey = leagues.some((l) => l.league_key === saved) ? saved : leagues[0].league_key;
+  sel.value = state.leagueKey;
+  await loadLeague(false);
+  setInterval(checkStale, 5 * 60 * 1000);
+}
+
+function showError(msg) { const e = $("error"); e.textContent = msg; e.hidden = !msg; }
+
+async function loadLeague(refresh) {
+  if (state.busy) return;
+  state.busy = true; $("loading").hidden = false; showError("");
+  try {
+    const [data, settings] = await Promise.all([
+      api(`/api/league/${encodeURIComponent(state.leagueKey)}?refresh=${refresh ? 1 : 0}`),
+      api(`/api/settings/${encodeURIComponent(state.leagueKey)}`),
+    ]);
+    state.data = data; state.settings = settings;
+    renderAll();
+  } catch (e) { showError(e.message); }
+  finally { state.busy = false; $("loading").hidden = true; }
+}
+
+async function checkStale() {
+  if (!state.data || state.busy) return;
+  try {
+    const d = await api(`/api/status`);
+    const gen = state.data.generated_at_iso;
+    $("staleBanner").hidden = !(d.injury_changed_at_iso && gen && d.injury_changed_at_iso > gen);
+  } catch (e) { /* 背景檢查失敗就略過 */ }
+}
+
+// ---------- 小工具 ----------
+
+const fmtCat = (c, v) => (v == null ? "–" : (c === "FG%" || c === "FT%") ? Number(v).toFixed(3).replace(/^0/, "") : Math.round(v));
+const pctStr = (p) => `${Math.round(p * 100)}%`;
+function pctCell(p) {
+  if (p == null) return "–";
+  const h = p >= 50 ? 140 : 0;
+  const a = Math.abs(p - 50) / 50;
+  return `<span class="pct" style="background:hsla(${h},55%,45%,${(0.12 + a * 0.45).toFixed(2)})">${p}</span>`;
+}
+function objText(o) {
+  return o.scoring_type === "most" ? `整週勝率 ${pctStr(o.p_win)}` : `期望贏 ${o.expected_cats.toFixed(1)} 類`;
+}
+function objDelta(before, after) {
+  if (after.scoring_type === "most") return `${after.p_win >= before.p_win ? "+" : ""}${Math.round((after.p_win - before.p_win) * 100)}%`;
+  const d = after.expected_cats - before.expected_cats;
+  return `${d >= 0 ? "+" : ""}${d.toFixed(2)} 類`;
+}
+function statusBadge(s) {
+  if (!s) return "";
+  const cls = s === "GTD" || s === "DTD" ? "warn" : "bad";
+  return `<span class="badge ${cls}">${esc(STATUS_TW[s] || s)}</span>`;
+}
+function notesHtml(notes) {
+  return (notes || []).map((n) => {
+    const conf = n.confidence === "確定" ? `<span class="badge bad">已確定缺陣</span>` : `<span class="badge warn">傳聞、尚未確定</span>`;
+    const what = n.type === "return"
+      ? `${esc(n.player)} 復出，預估上場時間 ${n.delta} 分鐘`
+      : `${esc(n.player)} 缺陣，預估上場時間 +${n.delta} 分鐘`;
+    return `<div class="note">${what}${conf}${n.samples ? `<span class="badge">實際樣本 ${n.samples} 場</span>` : ""}</div>`;
+  }).join("");
+}
+const punts = () => new Set(state.settings?.punts || []);
+
+// ---------- 畫面 ----------
+
+function renderAll() {
+  const d = state.data;
+  const src = d.source === "precomputed" ? "（持續登入：系統預先算好）" : "";
+  $("statusbar").innerHTML = `<span>產生時間：台灣時間 ${esc(d.generated_at)}${src}</span>` +
+    (d.data_updated_at ? `<span>球員資料更新：${esc(d.data_updated_at)}</span>` : "") +
+    `<span>計分：${d.league.scoring_type === "most" ? "贏多數類別才算贏" : "每類各算勝負"}</span>`;
+  $("staleBanner").hidden = !d.stale;
+  renderOverview(); renderMatchup(); renderStreaming(); renderAllplay(); renderSettings();
+}
+
+function renderOverview() {
+  const o = state.data.overview, P = punts();
+  const head = CATS.map((c) => `<th class="${P.has(c) ? "punted" : ""}">${c}</th>`).join("");
+  const rows = o.players.map((p) => {
+    const cells = CATS.map((c) => `<td class="${P.has(c) ? "punted" : ""}">${p.pct ? pctCell(p.pct[c]) : "–"}</td>`).join("");
+    return `<tr><td class="l">${esc(p.name)}${statusBadge(p.status)}<div class="meta">${esc(p.team_tw)} · ${esc((p.positions || []).join("/"))}</div></td>
+      <td>${p.minutes ?? "–"}</td>${cells}<td>${p.pct_total != null ? pctCell(p.pct_total) : "–"}</td></tr>`;
+  }).join("");
+  const strength = CATS.map((c) => {
+    const s = o.strength[c];
+    const cls = P.has(c) ? "muted" : s.rank <= 3 ? "" : s.rank >= state.data.league.num_teams - 2 ? "hurt" : "muted";
+    return `<span class="chip ${cls}">${c} 第 ${s.rank} 名</span>`;
+  }).join("");
+  $("tab-overview").innerHTML = `
+    <div class="card"><h2>${esc(o.team_name)}：各類別隊伍強度</h2>
+      <p class="sub">名單上每個人都算有上場，換算成每週產量後跟聯盟各隊比較（共 ${state.data.league.num_teams} 隊）。</p>
+      <div class="chips">${strength}</div></div>
+    <div class="card"><h2>球員價值（百分位數）</h2>
+      <p class="sub">以 G-score 計算，數字代表贏過百分之幾的可用球員；50 是平均。灰色是你設定 punt 的類別，不算進總分。</p>
+      <div class="table-wrap"><table><thead><tr><th class="l">球員</th><th>分鐘</th>${head}<th>總分</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+      ${o.unmatched.length ? `<p class="sub">找不到逐場紀錄的球員：${o.unmatched.map(esc).join("、")}</p>` : ""}
+    </div>`;
+}
+
+function renderMatchup() {
+  const d = state.data, m = d.matchup;
+  if (!m) { $("tab-matchup").innerHTML = `<div class="card empty">目前沒有進行中的對戰。</div>`; return; }
+  const rows = CATS.map((c) => {
+    const cur = m.current[c], p = m.probs[c], st = m.status[c];
+    const cls = st === "穩贏" || st === "領先" ? "good" : st === "大概輸定" || st === "落後" ? "bad" : "warn";
+    return `<tr class="${punts().has(c) ? "punted" : ""}"><td class="l">${c}</td><td>${fmtCat(c, cur.mine)}</td><td>${fmtCat(c, cur.opp)}</td>
+      <td><div class="bar mid"><span style="width:${Math.round(p * 100)}%"></span></div></td><td>${pctStr(p)}</td>
+      <td class="l"><span class="badge ${cls}">${st}</span></td></tr>`;
+  }).join("");
+  const wp = d.weekly_punts || [];
+  const puntHtml = wp.length ? wp.map((r) => `<div class="move"><div class="move-head">
+      <div class="who">本週放掉 <b>${r.punt.join("、")}</b></div><div class="delta">${objDelta(r.baseline, r.after)}</div></div>
+      <div class="meta">不額外放棄時，最好的換人可以到 ${objText(r.baseline)}；放掉之後可以到 ${objText(r.after)}。</div>
+      ${r.move ? `<div class="meta">做法：撿 ${esc(r.move.add)}（${esc(r.move.add_team_tw)}）、丟 ${esc(r.move.drop)}</div>` : ""}</div>`).join("")
+    : `<p class="empty">這週不需要額外放棄類別：照一般的 streaming 推薦就是最好的做法。</p>`;
+  $("tab-matchup").innerHTML = `
+    <div class="card"><h2>第 ${m.week} 週：${esc(m.my_team)} vs ${esc(m.opponent)}</h2>
+      <p class="sub">${esc(m.week_range)} · 剩餘會算分的場次：我 ${m.games_left.mine} 場、對手 ${m.games_left.opp} 場</p>
+      <div class="kpis"><div class="kpi"><div class="v">${m.summary.expected_cats.toFixed(1)}</div><div class="l">期望贏的類別數（共 9 類）</div></div>
+        <div class="kpi"><div class="v">${pctStr(m.summary.p_win)}</div><div class="l">贏下這週的機率</div></div></div></div>
+    <div class="card"><h2>目前比數與各類別勝率</h2><p class="sub">勝率由剩下的賽程、每日先發格子與球員預測模擬 2,000 次算出。</p>
+      <div class="table-wrap"><table><thead><tr><th class="l">類別</th><th>我</th><th>對手</th><th>勝率</th><th></th><th class="l">狀態</th></tr></thead>
+      <tbody>${rows}</tbody></table></div></div>
+    <div class="card"><h2>本週 punt 建議</h2><p class="sub">依這週的對手和目前比數，試算放掉 0～2 類，看哪一種讓整週表現最好。</p>${puntHtml}</div>`;
+}
+
+function renderStreaming() {
+  const d = state.data, s = d.streaming;
+  if (!s) { $("tab-streaming").innerHTML = `<div class="card empty">目前沒有進行中的對戰，無法計算 streaming 推薦。</div>`; return; }
+  const P = punts();
+  const chip = (h, hurt) => `<span class="chip ${h.punted ? "muted" : hurt ? "hurt" : ""}">${h.cat} ${pctStr(h.before)}→${pctStr(h.after)}${h.punted ? "（已 punt）" : ""}</span>`;
+  const moves = s.moves.length ? s.moves.map((mv, i) => `<div class="move">
+      <div class="move-head"><div class="who">${i + 1}. 撿 <span class="add">${esc(mv.add.name)}</span>${statusBadge(mv.add.status)}
+        <span class="meta">（${esc(mv.add.team_tw)} · ${esc((mv.add.positions || []).join("/"))} · ${mv.add.minutes} 分鐘）</span>
+        、丟 <span class="drop">${esc(mv.drop.name)}</span></div>
+        <div class="delta">${objDelta(mv.before, mv.after)}</div></div>
+      <div class="meta">${objText(mv.before)} → ${objText(mv.after)}（不含 punt 類別）· 本週還有 ${mv.add_games.length} 場：${mv.add_games.join("、")}</div>
+      <div class="chips">${mv.helped.map((h) => chip(h, false)).join("")}${mv.hurt.map((h) => chip(h, true)).join("")}</div>
+      ${notesHtml(mv.add.notes)}</div>`).join("")
+    : `<p class="empty">目前沒有比現在名單更好的換人。</p>`;
+  const q = d.questionable || [];
+  const qHtml = q.length ? `<div class="card"><h2>可能受惠（尚未確定）</h2><p class="sub">這些自由球員的隊友正在每日觀察；如果隊友不打，他們的上場時間可能變多。</p>
+      <div class="table-wrap"><table><thead><tr><th class="l">球員</th><th>現在</th><th>隊友不打時</th><th class="l">原因</th></tr></thead><tbody>
+      ${q.map((r) => `<tr><td class="l">${esc(r.name)}<div class="meta">${esc(r.team_tw)}</div></td><td>${r.minutes_now} 分</td><td>${r.minutes_if_out} 分</td>
+        <td class="l">${r.notes.map((n) => esc(n.player) + " 每日觀察").join("、")}</td></tr>`).join("")}</tbody></table></div></div>` : "";
+  const eff = s.add_effective === "same" ? "撿人當天生效" : "撿人隔天生效";
+  $("tab-streaming").innerHTML = `
+    <div class="card"><h2>Streaming 推薦</h2>
+      <p class="sub">依整週勝率的提升排序（${eff}；目前 ${objText(s.base)}）。比較了 ${s.candidates_considered} 位自由球員和名單上可以丟的人；鎖定的核心球員不會被建議丟掉。${P.size ? `已 punt：${[...P].join("、")}。` : ""}</p>
+      ${moves}</div>${qHtml}`;
+}
+
+function renderAllplay() {
+  const a = state.data.allplay;
+  if (!a.weeks.length) { $("tab-allplay").innerHTML = `<div class="card empty">第一週還沒結束，還沒有可以比較的資料。</div>`; return; }
+  const each = state.data.league.scoring_type === "each";
+  const weeks = [...a.weeks].reverse().map((w) => `<tr><td class="l">第 ${w.week} 週</td><td>${w.w}-${w.l}-${w.t}</td>
+      <td>${w.teams_beaten} / ${w.num_opponents} 隊</td></tr>`).join("");
+  const strengths = CATS.map((c) => {
+    const v = a.category_strengths[c];
+    return `<tr class="${punts().has(c) ? "punted" : ""}"><td class="l">${c}</td><td><div class="bar mid"><span style="width:${Math.round((v || 0) * 100)}%"></span></div></td><td>${v == null ? "–" : pctStr(v)}</td>
+      <td>${fmtCat(c, a.averages[c]?.mine)}</td><td>${fmtCat(c, a.averages[c]?.league)}</td><td>${a.averages[c] ? `第 ${a.averages[c].rank} 名` : "–"}</td></tr>`;
+  }).join("");
+  $("tab-allplay").innerHTML = `<div class="grid2">
+    <div class="card"><h2>全聯盟對戰戰績</h2><p class="sub">每週都跟聯盟其他每一隊比一次${each ? "（每類各算，戰績以類別計）" : ""}。</p>
+      <div class="kpis"><div class="kpi"><div class="v">${a.total.w}-${a.total.l}-${a.total.t}</div><div class="l">累計（勝-敗-和）</div></div></div>
+      <div class="table-wrap"><table><thead><tr><th class="l">週次</th><th>戰績</th><th>贏過</th></tr></thead><tbody>${weeks}</tbody></table></div></div>
+    <div class="card"><h2>各類別對全聯盟勝率</h2><p class="sub">每類贏過其他隊的比例，以及每週平均跟聯盟平均的比較。</p>
+      <div class="table-wrap"><table><thead><tr><th class="l">類別</th><th>勝率</th><th></th><th>我的週平均</th><th>聯盟平均</th><th>排名</th></tr></thead>
+      <tbody>${strengths}</tbody></table></div></div></div>`;
+}
+
+function renderSettings() {
+  const s = state.settings, d = state.data;
+  const roster = d.overview.players;
+  const radio = (name, val, cur, label) => `<label><input type="radio" name="${name}" value="${val}" ${cur === val ? "checked" : ""}>${label}</label>`;
+  const persistent = state.me.demo ? `<p class="sub">示範模式不能開啟持續登入。</p>` :
+    `<label><input type="checkbox" id="persistToggle" ${state.me.persistent ? "checked" : ""}> 開啟持續登入</label>`;
+  $("tab-settings").innerHTML = `<div class="card">
+    <div class="setting"><h3>計分方式</h3><p>預設跟著聯盟設定（目前偵測為：${d.league.league_scoring_type === "most" ? "贏多數類別才算贏" : "每類各算勝負"}）。</p>
+      <div class="opts">${radio("scoring", "", s.scoring_type || "", "跟著聯盟")}${radio("scoring", "each", s.scoring_type || "", "每類各算勝負")}${radio("scoring", "most", s.scoring_type || "", "贏多數類別才算贏")}</div></div>
+    <div class="setting"><h3>撿人生效時間</h3><p>你的聯盟撿自由球員之後，是當天就能上場，還是隔天才能上？</p>
+      <div class="opts">${radio("eff", "same", s.add_effective, "當天")}${radio("eff", "next", s.add_effective, "隔天")}</div></div>
+    <div class="setting"><h3>Punt 類別</h3><p>勾選的類別不算進球員價值，streaming 推薦也不會為了這些類別撿人。</p>
+      <div class="opts">${CATS.map((c) => `<label><input type="checkbox" name="punt" value="${c}" ${s.punts.includes(c) ? "checked" : ""}>${c}</label>`).join("")}</div></div>
+    <div class="setting"><h3>近況比重：<span id="rwVal">${Math.round(s.recent_weight * 100)}%</span></h3><p>0% 只看整季平均，100% 只看近 14 天。</p>
+      <input type="range" id="rw" min="0" max="100" step="5" value="${Math.round(s.recent_weight * 100)}"></div>
+    <div class="setting"><h3>核心球員</h3><p>勾選的球員不會被建議丟掉。</p>
+      <div class="opts">${roster.map((p) => `<label><input type="checkbox" name="core" value="${esc(p.key)}" ${s.core_keys.includes(p.key) ? "checked" : ""}>${esc(p.name)}</label>`).join("")}</div></div>
+    <div class="setting"><h3>持續登入</h3><p>開啟後，系統會加密保存你的 Yahoo 授權，每天在 waiver 處理前先幫你算好推薦，登入就能直接看。關閉時會刪除保存的授權。</p>${persistent}</div>
+    <div class="setting"><button class="btn primary" id="saveSettings">儲存並重新計算</button></div></div>`;
+  $("rw").oninput = (e) => { $("rwVal").textContent = `${e.target.value}%`; };
+  $("saveSettings").onclick = saveSettings;
+  const t = $("persistToggle");
+  if (t) t.onchange = async () => {
+    try { const r = await api("/api/persistent", { method: "POST", body: JSON.stringify({ enabled: t.checked }) }); state.me.persistent = r.persistent; }
+    catch (e) { showError(e.message); t.checked = !t.checked; }
+  };
+}
+
+async function saveSettings() {
+  const q = (sel) => [...document.querySelectorAll(sel)];
+  const body = {
+    scoring_type: (q('input[name=scoring]:checked')[0]?.value) || null,
+    add_effective: q('input[name=eff]:checked')[0]?.value || "same",
+    punts: q('input[name=punt]:checked').map((e) => e.value),
+    recent_weight: Number($("rw").value) / 100,
+    core_keys: q('input[name=core]:checked').map((e) => e.value),
+  };
+  try {
+    await api(`/api/settings/${encodeURIComponent(state.leagueKey)}`, { method: "POST", body: JSON.stringify(body) });
+    await loadLeague(true);
+  } catch (e) { showError(e.message); }
+}
+
+// ---------- 事件 ----------
+
+$("tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-tab]");
+  if (!b) return;
+  state.tab = b.dataset.tab;
+  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.id !== `tab-${state.tab}`; });
+});
+$("leagueSelect").addEventListener("change", (e) => { state.leagueKey = e.target.value; store("fa_league", state.leagueKey); loadLeague(false); });
+$("refreshBtn").addEventListener("click", () => loadLeague(true));
+$("logoutBtn").addEventListener("click", async () => { await fetch("/auth/logout", { method: "POST" }); location.href = "/"; });
+
+init().catch((e) => showError(e.message));

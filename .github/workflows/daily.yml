@@ -1,0 +1,38 @@
+name: 每日共用資料與預先計算
+
+on:
+  schedule:
+    # 台灣時間 12:17（美東凌晨，前一晚的比賽都打完了）更新共用資料
+    - cron: "17 4 * * *"
+    # 台灣時間 13:43 替持續登入的使用者預先算推薦（請依你聯盟的 waiver 時間調整）
+    - cron: "43 5 * * *"
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "要跑哪一個（shared 或 precompute）"
+        default: "shared"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      YAHOO_CLIENT_ID: ${{ secrets.YAHOO_CLIENT_ID }}
+      YAHOO_CLIENT_SECRET: ${{ secrets.YAHOO_CLIENT_SECRET }}
+      BASE_URL: ${{ secrets.BASE_URL }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: 每日共用資料
+        if: github.event.schedule == '17 4 * * *' || (github.event_name == 'workflow_dispatch' && inputs.job == 'shared')
+        run: python -m jobs.daily_shared
+      - name: 持續登入預先計算
+        if: github.event.schedule == '43 5 * * *' || (github.event_name == 'workflow_dispatch' && inputs.job == 'precompute')
+        run: python -m jobs.precompute

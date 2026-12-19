@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fantasy Analyst｜NBA 9-cat 分析</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%23c2410c%22/%3E%3Cpath d=%22M2 16h28M16 2v28M6 6c6 5 6 15 0 20M26 6c-6 5-6 15 0 20%22 stroke=%22%23fff%22 stroke-width=%221.6%22 fill=%22none%22/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">Fantasy <b>Analyst</b></div>
+    <div class="top-actions" id="topActions" hidden>
+      <select id="leagueSelect" aria-label="選擇聯盟"></select>
+      <button id="refreshBtn" class="btn">重新計算</button>
+      <button id="logoutBtn" class="btn ghost">登出</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="loginView" class="login" hidden>
+      <h1>NBA 9-cat 的下一步，一眼看清楚</h1>
+      <p>用 Yahoo 帳號登入，看本週每一類的勝率、該撿誰丟誰，以及傷病讓誰的上場時間變多。</p>
+      <div class="login-actions">
+        <a class="btn primary" href="/auth/login" id="yahooLogin">用 Yahoo 帳號登入</a>
+        <a class="btn" href="/auth/demo">先看示範</a>
+      </div>
+      <p class="fine">只會讀取你的聯盟資料，不會幫你做任何換人操作。</p>
+    </section>
+
+    <section id="appView" hidden>
+      <div class="statusbar" id="statusbar"></div>
+      <div class="banner" id="staleBanner" hidden>傷病資料已更新，建議重新計算。</div>
+      <nav class="tabs" id="tabs" role="tablist">
+        <button data-tab="overview" class="active">隊伍總覽</button>
+        <button data-tab="matchup">本週對戰</button>
+        <button data-tab="streaming">Streaming 推薦</button>
+        <button data-tab="allplay">全聯盟對戰</button>
+        <button data-tab="settings">設定</button>
+      </nav>
+      <div id="loading" class="loading" hidden>計算中，約需幾秒…</div>
+      <div id="error" class="error" hidden></div>
+      <section class="panel" id="tab-overview"></section>
+      <section class="panel" id="tab-matchup" hidden></section>
+      <section class="panel" id="tab-streaming" hidden></section>
+      <section class="panel" id="tab-allplay" hidden></section>
+      <section class="panel" id="tab-settings" hidden></section>
+    </section>
+  </main>
+  <footer class="foot">Fantasy Analyst · 球員價值採用 G-score（Rosenof, 2023）· 資料來源：Yahoo Fantasy、NBA、ESPN</footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>

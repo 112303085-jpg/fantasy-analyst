@@ -1,0 +1,297 @@
+"""把資料與分析串起來，產生網站五個頁面需要的內容。"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from app.analytics.allplay import all_play, averages_vs_league
+from app.analytics.gscore import GAMES_PER_WEEK, GScoreModel, build_pool
+from app.analytics.matchup import Simulator
+from app.analytics.projection import build_projections, scale_minutes
+from app.analytics.roles import minute_adjustments, recently_absent
+from app.analytics.streaming import (StreamContext, category_status, describe_move, evaluate,
+                                     weekly_punt_suggestions)
+from app.categories import CAT_LABELS, CATEGORIES, cat_value, compare
+from app.data.espn import estimate_out_days
+from app.data.names import NameMatcher
+from app.data.teams import team_name_tw
+from app.models import LeagueData, Player, SharedData
+
+ET, TW = ZoneInfo("America/New_York"), ZoneInfo("Asia/Taipei")
+WEEKDAYS = "一二三四五六日"
+OUT_STATUSES = {"O", "INJ", "SUSP", "NA"}
+Q_STATUSES = {"GTD", "DTD"}
+
+DEFAULT_SETTINGS = {
+    "scoring_type": None,        # None = 跟著聯盟設定
+    "add_effective": "same",
+    "punts": [],
+    "recent_weight": 0.7,
+    "core_keys": [],
+}
+
+
+def us_today(now: datetime) -> date:
+    return now.astimezone(ET).date()
+
+
+def tw_label(dt: datetime) -> str:
+    t = dt.astimezone(TW)
+    return f"{t.month}/{t.day}（{WEEKDAYS[t.weekday()]}）"
+
+
+def tw_time(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    t = dt.astimezone(TW)
+    return f"{t.month}/{t.day} {t:%H:%M}"
+
+
+def _pos_from_log(code: str) -> list[str]:
+    return {"G": ["PG", "SG"], "F": ["SF", "PF"], "C": ["C"], "W": ["SF"], "B": ["PF", "C"]}.get(code, ["SF"])
+
+
+def analyze(league: LeagueData, shared: SharedData, user_settings: dict | None = None,
+            now: datetime | None = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    cfg = {**DEFAULT_SETTINGS, **(user_settings or {})}
+    today = us_today(now)
+    scoring = cfg["scoring_type"] or league.settings.scoring_type
+    punts = frozenset(cfg["punts"])
+    logs = shared.game_logs
+
+    # 1. 逐場紀錄 → 每場預測
+    projs = build_projections(logs, today, float(cfg["recent_weight"]))
+
+    latest: dict[str, dict] = {}
+    for r in logs:
+        if r["nba_id"] not in latest or r["us_date"] >= latest[r["nba_id"]]["us_date"]:
+            latest[r["nba_id"]] = r
+    matcher = NameMatcher()
+    for pid, r in latest.items():
+        matcher.add(pid, r["name"], r["team"])
+
+    league_players: list[Player] = [p for t in league.teams for p in t.players] + league.free_agents
+    for p in league_players:
+        p.nba_id = matcher.match(p.name, p.team)
+
+    # 2. 傷病：Yahoo 狀態為主，ESPN 補預計回歸日期
+    status_by_nba: dict[str, str] = {p.nba_id: p.status for p in league_players if p.nba_id}
+    espn_by_nba: dict[str, dict] = {}
+    for inj in shared.injuries:
+        pid = matcher.match(inj["name"], inj.get("team", ""))
+        if pid:
+            espn_by_nba[pid] = inj
+    confirmed, questionable = set(), set()
+    for pid in set(status_by_nba) | set(espn_by_nba):
+        ys = status_by_nba.get(pid, "")
+        es = (espn_by_nba.get(pid) or {}).get("status", "")
+        if ys in OUT_STATUSES or es.lower() == "out":
+            confirmed.add(pid)
+        elif ys in Q_STATUSES or "day" in es.lower():
+            questionable.add(pid)
+    team_of = {pid: r["team"] for pid, r in latest.items()}
+    base_minutes = {pid: pr.minutes for pid, pr in projs.items()}
+    returning = {pid for pid in projs if pid not in confirmed and pid not in questionable
+                 and projs[pid].season_minutes >= 18 and recently_absent(logs, pid, team_of.get(pid, ""), today)}
+    positions = {pid: _pos_from_log(r.get("position", "")) for pid, r in latest.items()}
+    positions.update({p.nba_id: p.positions for p in league_players if p.nba_id and p.positions})
+    names = {pid: r["name"] for pid, r in latest.items()}
+
+    adj = minute_adjustments(logs, confirmed, returning, positions, team_of, base_minutes, names, today)
+    for pid, a in adj.items():
+        if pid in projs:
+            projs[pid] = scale_minutes(projs[pid], a["minutes"])
+    adj_q = minute_adjustments(logs, questionable, set(), positions, team_of, base_minutes, names, today)
+
+    for p in league_players:
+        if not p.nba_id or p.nba_id not in projs:
+            continue
+        p.proj = projs[p.nba_id]
+        inj = espn_by_nba.get(p.nba_id)
+        if inj and inj.get("return_date"):
+            rd = inj["return_date"]
+            rd = date.fromisoformat(rd) if isinstance(rd, str) else rd
+            p.out_until = rd - timedelta(days=1)
+        elif inj and p.nba_id in confirmed:
+            days = inj.get("est_days") or estimate_out_days(inj.get("comment", ""))
+            if days:
+                p.out_until = today + timedelta(days=int(days) - 1)
+        if p.nba_id in confirmed and not p.is_out_status:
+            p.status = "O"
+        notes = [{**n, "confidence": "確定"} for n in adj.get(p.nba_id, {}).get("notes", [])]
+        notes += [{**n, "confidence": "尚未確定"} for n in adj_q.get(p.nba_id, {}).get("notes", [])]
+        p.role_notes = notes
+        if inj and inj.get("comment"):
+            p.injury_note = inj["comment"]
+
+    # 3. G-score
+    pool = build_pool(projs, league.settings.num_teams * 13)
+    model = GScoreModel(pool)
+
+    result = {
+        "league": {"key": league.settings.league_key, "name": league.settings.name,
+                   "scoring_type": scoring, "league_scoring_type": league.settings.scoring_type,
+                   "num_teams": league.settings.num_teams, "week": league.settings.current_week},
+        "settings": cfg,
+        "generated_at": tw_time(now),
+        "generated_at_iso": now.isoformat(),
+        "data_updated_at": tw_time(shared.updated_at),
+        "injury_changed_at_iso": shared.injury_changed_at.isoformat() if shared.injury_changed_at else None,
+        "categories": [{"key": c, "label": CAT_LABELS[c]} for c in CATEGORIES],
+    }
+    result["overview"] = _overview(league, model, punts)
+    result["allplay"] = _allplay(league, scoring)
+    if league.matchup:
+        result.update(_matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, now))
+    result["questionable"] = _questionable(league, adj_q)
+    return result
+
+
+def _player_row(p: Player, model: GScoreModel, punts) -> dict:
+    row = {"key": p.key, "name": p.name, "team": p.team, "team_tw": team_name_tw(p.team),
+           "positions": [x for x in p.positions if x not in {"Util", "G", "F"}] or p.positions,
+           "status": p.status, "injury_note": p.injury_note, "notes": p.role_notes,
+           "selected_position": p.selected_position, "matched": p.proj is not None}
+    if p.proj is None:
+        return row
+    sc = model.scores(p.proj, punts)
+    row.update({
+        "minutes": round(p.proj.minutes, 1),
+        "per_game": {s: round(v, 2) for s, v in p.proj.mean.items()},
+        "g": {c: round(v, 2) for c, v in sc["per_cat"].items()},
+        "pct": {c: round(model.percentile(c, v)) for c, v in sc["per_cat"].items()},
+        "g_total": round(sc["total"], 2),
+        "pct_total": round(model.total_percentile(sc["total"], punts)),
+    })
+    return row
+
+
+def _overview(league: LeagueData, model: GScoreModel, punts) -> dict:
+    mine = league.my_team()
+    rows = sorted((_player_row(p, model, punts) for p in mine.players),
+                  key=lambda r: r.get("g_total", -99), reverse=True)
+    # 全員都算有上場的隊伍強度：每人每場預測 × 每週場數
+    strength = {}
+    for t in league.teams:
+        tot = defaultdict(float)
+        for p in t.players:
+            if p.proj:
+                for s, v in p.proj.mean.items():
+                    tot[s] += v * GAMES_PER_WEEK
+        strength[t.team_key] = {c: cat_value(tot, c) for c in CATEGORIES}
+    ranks = {}
+    for c in CATEGORIES:
+        order = sorted(strength, key=lambda k: strength[k][c], reverse=(c != "TO"))
+        ranks[c] = {"rank": order.index(mine.team_key) + 1, "value": strength[mine.team_key][c],
+                    "league_avg": sum(s[c] for s in strength.values()) / len(strength)}
+    unmatched = [p.name for p in mine.players if p.proj is None]
+    return {"team_name": mine.name, "players": rows, "strength": ranks, "unmatched": unmatched}
+
+
+def _allplay(league: LeagueData, scoring: str) -> dict:
+    my_key = league.my_team().team_key
+    ap = all_play(league.past_weeks, my_key, scoring)
+    ap["averages"] = averages_vs_league(league.past_weeks, my_key)
+    return ap
+
+
+def _opponent_name(league: LeagueData) -> str:
+    return league.team(league.matchup.opp_team_key).name
+
+
+def _objective_view(s: dict, scoring: str) -> dict:
+    return {"expected_cats": round(s["expected_cats"], 2), "p_win": round(s["p_win"], 3),
+            "objective": round(s["objective"], 4), "scoring_type": scoring}
+
+
+def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, now) -> dict:
+    m = league.matchup
+    mine, opp = league.team(m.my_team_key), league.team(m.opp_team_key)
+    ctx = StreamContext(
+        my_players=mine.players, opp_players=opp.players, free_agents=league.free_agents,
+        schedule=shared.schedule, roster_slots=league.settings.roster_slots,
+        week_start=m.week_start, week_end=m.week_end, today_us=today, now=now,
+        current_me=m.current.get(m.my_team_key, {}), current_opp=m.current.get(m.opp_team_key, {}),
+        scoring_type=scoring, punts=punts, core_keys=frozenset(cfg["core_keys"]),
+        add_effective=cfg["add_effective"])
+    res = evaluate(ctx, model, Simulator())
+    base = res["base"]
+
+    # 美東日期 → 台灣日期標籤（以該隊當天比賽的開賽時間換算）
+    game_time: dict[tuple[str, date], datetime] = {}
+    for g in shared.schedule:
+        game_time[(g.home, g.us_date)] = game_time[(g.away, g.us_date)] = g.start_utc
+
+    def labels(team: str, dates: list[date]) -> list[str]:
+        return [tw_label(game_time[(team, d)]) for d in dates if (team, d) in game_time]
+
+    cur_me = {c: cat_value(ctx.current_me, c) for c in CATEGORIES}
+    cur_opp = {c: cat_value(ctx.current_opp, c) for c in CATEGORIES}
+    matchup = {
+        "week": m.week, "opponent": opp.name, "my_team": mine.name,
+        "week_range": f"{m.week_start.month}/{m.week_start.day}–{m.week_end.month}/{m.week_end.day}（美東）",
+        "current": {c: {"mine": cur_me[c], "opp": cur_opp[c], "leading": compare(c, cur_me[c], cur_opp[c])}
+                    for c in CATEGORIES},
+        "probs": {c: round(v, 3) for c, v in base["probs"].items()},
+        "status": category_status(base["probs"]),
+        "summary": _objective_view(base["true"], scoring),
+        "games_left": {"mine": sum(base["counts"].values()),
+                       "opp": None},
+    }
+    # 對手剩餘先發場次
+    from app.analytics.matchup import counted_games
+    vals = {p.key: model.scores(p.proj, punts)["total"] for p in opp.players if p.proj}
+    matchup["games_left"]["opp"] = sum(counted_games(opp.players, res["games_by_date"],
+                                                     league.settings.roster_slots, vals, today).values())
+
+    moves = []
+    seen_adds = defaultdict(int)
+    for mv in res["moves"]:
+        if seen_adds[mv["add"].key] >= 2:
+            continue
+        seen_adds[mv["add"].key] += 1
+        d = describe_move(mv, base["probs"], punts)
+        moves.append({
+            "add": _player_row(mv["add"], model, punts),
+            "drop": _player_row(mv["drop"], model, punts),
+            "add_games": labels(mv["add"].team, mv["add_games"]),
+            "before": _objective_view(base["rank"], scoring), "after": _objective_view(mv["rank"], scoring),
+            "after_true": _objective_view(mv["true"], scoring),
+            "delta": round(mv["rank"]["objective"] - base["rank"]["objective"], 4),
+            **d,
+        })
+        if len(moves) >= 10:
+            break
+
+    punt_rows = []
+    for r in weekly_punt_suggestions(res, scoring, punts):
+        mv = r["move"]
+        punt_rows.append({
+            "punt": r["punt"], "baseline": _objective_view(r["baseline"], scoring),
+            "after": _objective_view(r["true"], scoring),
+            "move": None if mv is None else {"add": mv["add"].name, "add_team_tw": team_name_tw(mv["add"].team),
+                                             "drop": mv["drop"].name},
+        })
+    return {
+        "matchup": matchup,
+        "streaming": {"moves": moves, "effective_date": res["effective_date"].isoformat(),
+                      "add_effective": cfg["add_effective"], "base": _objective_view(base["rank"], scoring),
+                      "candidates_considered": len({mv["add"].key for mv in res["moves"]})},
+        "weekly_punts": punt_rows,
+    }
+
+
+def _questionable(league: LeagueData, adj_q: dict) -> list[dict]:
+    """主力還在每日觀察時，若他不打、可能受惠的自由球員（尚未確定）。"""
+    out = []
+    for p in league.free_agents:
+        if p.nba_id in adj_q and p.proj:
+            a = adj_q[p.nba_id]
+            out.append({"name": p.name, "team_tw": team_name_tw(p.team), "positions": p.positions,
+                        "minutes_now": round(p.proj.minutes, 1),
+                        "minutes_if_out": round(a["minutes"], 1), "notes": a["notes"]})
+    out.sort(key=lambda r: r["minutes_if_out"] - r["minutes_now"], reverse=True)
+    return out[:10]
