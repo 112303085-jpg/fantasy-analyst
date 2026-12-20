@@ -100,19 +100,22 @@ def evaluate(ctx: StreamContext, model: GScoreModel, sim: Simulator | None = Non
                  and p.selected_position not in {"IL", "IL+"}]
 
     if daily and target is not None:
-        other_days = {d: t for d, t in games.items() if d != target}
-        base_other = counted_games(ctx.my_players, other_days, ctx.roster_slots, values, ctx.today_us)
+        before_days = {d: t for d, t in games.items() if d < target}
+        after_days = {d: t for d, t in games.items() if d > target}
+        base_before = counted_games(ctx.my_players, before_days, ctx.roster_slots, values, ctx.today_us)
 
     moves = []
     for add in chosen.values():
         for drop in droppable:
             if daily and target is not None:
-                # 只換目標那一天：其他天維持原名單（之後每天都可以再 stream）
-                day_roster = [p for p in ctx.my_players if p.key != drop.key] + [add]
-                c_day = counted_games(day_roster, {target: games[target]}, ctx.roster_slots, values, ctx.today_us)
-                counts = dict(base_other)
-                for k, v in c_day.items():
-                    counts[k] = counts.get(k, 0) + v
+                # 目標那天之前：原名單；那天：換上撿來的人；之後：丟掉的人不在了，
+                # 撿來的人只算那一天（隔天可以再換別的 streamer），所以不看場數
+                rest = [p for p in ctx.my_players if p.key != drop.key]
+                counts = dict(base_before)
+                for part in (counted_games(rest + [add], {target: games[target]}, ctx.roster_slots, values, ctx.today_us),
+                             counted_games(rest, after_days, ctx.roster_slots, values, ctx.today_us)):
+                    for k, v in part.items():
+                        counts[k] = counts.get(k, 0) + v
                 counts_roster = ctx.my_players + [add]
             else:
                 # 丟掉的人：生效日之後的比賽不再算；撿來的人：生效日起才算
