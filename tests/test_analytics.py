@@ -70,23 +70,35 @@ def test_projection_recent_weight():
     assert abs(scale_minutes(p0, p0.minutes * 2).mean["REB"] - 2 * p0.mean["REB"]) < 1e-9
 
 
-def test_role_adjustment():
-    today = date(2026, 12, 20)
+def _team_logs(today, star_absent):
     logs = []
     for i in range(10):
         d = today - timedelta(days=20 - 2 * i)
-        star_plays = i < 6
+        out = star_absent(i)
         gid = f"g{i:02d}"
-        logs.append({"nba_id": "star", "team": "POR", "game_id": gid, "us_date": d, "min": 34 if star_plays else 0,
-                     "played": star_plays})
+        logs.append({"nba_id": "star", "team": "POR", "game_id": gid, "us_date": d, "min": 0 if out else 34,
+                     "played": not out})
         logs.append({"nba_id": "backup", "team": "POR", "game_id": gid, "us_date": d,
-                     "min": 14 if star_plays else 30, "played": True})
+                     "min": 30 if out else 14, "played": True})
         logs.append({"nba_id": "guard", "team": "POR", "game_id": gid, "us_date": d, "min": 32, "played": True})
-    adj = minute_adjustments(logs, {"star"}, set(), {"star": ["C"], "backup": ["C"], "guard": ["PG"]},
-                             {"star": "POR", "backup": "POR", "guard": "POR"},
-                             {"star": 34, "backup": 18, "guard": 32}, {"star": "Star"}, today)
-    assert adj["backup"]["minutes"] > 28
-    assert "guard" not in adj or adj["guard"]["minutes"] - 32 < adj["backup"]["minutes"] - 18
+    return logs
+
+
+def _adj(logs, today, backup_base):
+    return minute_adjustments(logs, {"star"}, set(), {"star": ["C"], "backup": ["C"], "guard": ["PG"]},
+                              {"star": "POR", "backup": "POR", "guard": "POR"},
+                              {"star": 34, "backup": backup_base, "guard": 32}, {"star": "Star"}, today)
+
+
+def test_role_adjustment():
+    today = date(2026, 12, 20)
+    # 剛被列為缺陣（最近都有上場，季初缺過 3 場、替補當時打 30 分鐘）→ 替補上場時間大增
+    adj = _adj(_team_logs(today, lambda i: i in (1, 2, 3)), today, backup_base=15)
+    assert adj["backup"]["minutes"] > 24
+    assert "guard" not in adj or adj["guard"]["minutes"] - 32 < adj["backup"]["minutes"] - 15
+    # 已經缺陣一段時間（最近 5 場都沒打）→ 替補的近況早就反映了，不再加
+    adj2 = _adj(_team_logs(today, lambda i: i >= 5), today, backup_base=26)
+    assert "backup" not in adj2
 
 
 def test_all_play():

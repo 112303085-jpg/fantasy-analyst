@@ -17,6 +17,8 @@ MIN_STAR_MINUTES = 18.0      # 缺陣球員至少要有這麼多上場時間，�
 WINDOW_DAYS = 45
 PRIOR_GAMES = 3.0            # 有他／沒他樣本少於這個數時，比較依賴重新分配
 MAX_MINUTES = 38.0
+MAX_BOOST = 12.0             # 單一球員最多加幾分鐘
+RECENT_TEAM_GAMES = 5        # 看缺陣球員在球隊最近幾場有沒有上場
 
 
 def _group(positions: list[str]) -> set[str]:
@@ -74,6 +76,12 @@ def minute_adjustments(logs: list[dict], out_ids: set[str], returning_ids: set[s
         games = {gid: g for gid, g in games.items() if gid >= joined}
         with_g = [g for g in games.values() if g.get(star, 0) > 0]
         without_g = [g for g in games.values() if g.get(star, 0) == 0]
+        # 缺陣已經一段時間的話，隊友最近的上場時間（也就是 base_minutes）早就反映了，不能再加一次。
+        # presence = 他在球隊最近幾場裡有上場的比例；完全沒上場就等於 0，不再重新分配。
+        recent = [games[gid] for gid in sorted(games)[-RECENT_TEAM_GAMES:]]
+        presence = sum(1 for g in recent if g.get(star, 0) > 0) / max(len(recent), 1)
+        if presence == 0:
+            continue
         mates = [pid for pid in base_minutes if team_of.get(pid) == team and pid != star and pid not in out_ids]
 
         weights = {m: base_minutes[m] * _similarity(positions.get(m, []), positions.get(star, []))
@@ -81,13 +89,14 @@ def minute_adjustments(logs: list[dict], out_ids: set[str], returning_ids: set[s
         wsum = sum(weights.values()) or 1.0
         n = len(without_g)
         for m in mates:
-            redistrib = star_min * weights.get(m, 0.0) / wsum
+            redistrib = star_min * weights.get(m, 0.0) / wsum * presence
             delta = redistrib
             if n and with_g:
-                mw = sum(g.get(m, 0.0) for g in with_g) / len(with_g)
+                # 目標是「沒有他時」的實際上場時間，跟目前的預估比
                 mo = sum(g.get(m, 0.0) for g in without_g) / n
                 k = n / (n + PRIOR_GAMES)
-                delta = k * (mo - mw) + (1 - k) * redistrib
+                delta = k * (mo - base_minutes.get(m, 0.0)) + (1 - k) * redistrib
+            delta = min(delta, MAX_BOOST)
             if delta >= 1.5:
                 bump(m, delta, {"type": "injury", "player": names.get(star, star), "delta": round(delta, 1),
                                 "samples": n})

@@ -102,6 +102,8 @@ def analyze(league: LeagueData, shared: SharedData, user_settings: dict | None =
     positions.update({p.nba_id: p.positions for p in league_players if p.nba_id and p.positions})
     names = {pid: r["name"] for pid, r in latest.items()}
 
+    # 球員池用調整前的預估，避免傷病調整把整個池子的標準拉偏
+    base_projs = dict(projs)
     adj = minute_adjustments(logs, confirmed, returning, positions, team_of, base_minutes, names, today)
     for pid, a in adj.items():
         if pid in projs:
@@ -130,7 +132,7 @@ def analyze(league: LeagueData, shared: SharedData, user_settings: dict | None =
             p.injury_note = inj["comment"]
 
     # 3. G-score
-    pool = build_pool(projs, league.settings.num_teams * 13)
+    pool = build_pool(base_projs, league.settings.num_teams * 13)
     model = GScoreModel(pool)
 
     result = {
