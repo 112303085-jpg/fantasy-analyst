@@ -296,7 +296,7 @@ function renderStreaming() {
     .map((n) => `<div class="meta">${esc(n.player)} 缺陣，預估多打 ${n.delta} 分鐘</div>`).join("");
   const rows = s.steps.map((x) => `<tr>
       <td class="l"><b>${esc(x.day_label || x.day)}</b></td>
-      <td class="l"><span class="add">${esc(x.add.name)}</span>${statusBadge(x.add.status)}
+      <td class="l"><span class="add">${esc(x.add.name)}</span>${x.add.back_label ? `<span class="badge warn">${x.add.back_label} 起可上場</span>` : statusBadge(x.add.status)}
         <div class="meta">${esc(x.add.team_tw)} · ${esc((x.add.positions || []).join("/"))} · ${x.add.minutes} 分鐘${x.add.own != null ? ` · 持有 ${Math.round(x.add.own)}%` : ""}${s.daily ? "" : ` · 這週 ${x.add_games.length} 場`}</div>${injury(x.add.notes)}</td>
       <td class="l"><span class="drop">${esc(x.drop.name)}</span></td>
       <td class="l">${x.strengths.map((c) => `<span class="chip">${c === "TO" ? "少失誤" : catName[c] || c}</span>`).join(" ")}</td>

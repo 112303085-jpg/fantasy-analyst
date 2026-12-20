@@ -170,7 +170,9 @@ def _player_row(p: Player, model: GScoreModel, punts) -> dict:
     row = {"key": p.key, "name": p.name, "team": p.team, "team_tw": team_name_tw(p.team),
            "positions": [x for x in p.positions if x not in {"Util", "G", "F"}] or p.positions,
            "status": p.status, "injury_note": p.injury_note, "notes": p.role_notes,
-           "selected_position": p.selected_position, "matched": p.proj is not None, "own": p.own}
+           "selected_position": p.selected_position, "matched": p.proj is not None, "own": p.own,
+           "back_label": (f"{(p.out_until + timedelta(days=2)).month}/{(p.out_until + timedelta(days=2)).day}"
+                          if p.out_until and p.is_out_status else None)}
     if p.proj is None:
         return row
     sc = model.scores(p.proj, punts)
