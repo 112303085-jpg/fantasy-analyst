@@ -282,6 +282,8 @@ function renderStreaming() {
       ${s.daily ? `<p class="sub">沒有換人次數限制：每天 streaming。只看你選的那一天撿誰最好，之後幾天那個位置也會繼續換人，所以不比場數；只會丟名單裡最弱的 ${s.stream_slots || 3} 位。</p>
       <div class="opts daypick">${(s.days || []).map((x) => `<button class="btn ${x.date === s.target_day ? "primary" : ""}" data-day="${x.date}">${esc(x.label || x.date)}</button>`).join("")}</div>`
         : `<p class="sub">每週最多換 ${s.move_limit} 次：撿來的人會留到週末，所以看整週。</p>`}
+      ${s.daily && s.moves.length ? `<div class="note"><b>建議把 ${esc(s.moves[0].drop.name)} 的位置拿來每天 stream</b>：${objText(s.base)} → ${objText(s.moves[0].after)}。
+        下面是 ${esc(s.target_label || "")} 撿誰最好（差距不大時，挑你看得順眼的就好）。</div>` : ""}
       <p class="sub">目前${objText(s.base)}。下面依「換完之後多贏幾類」排序${s.daily ? `，只列 ${esc(s.target_label || "")} 有比賽的自由球員` : ""}，每位只列最好的丟人選擇（${eff}${P.size ? `；已 punt：${[...P].join("、")}` : ""}）。</p>
       ${(s.protected || []).length ? `<p class="sub">不會被建議丟掉的主力（百分位數 ${state.settings.protect_pct} 以上，或你鎖定的核心球員）：${s.protected.map(esc).join("、")}。可以在「設定」調整。</p>` : ""}
       ${moves}</div>${qHtml}`;
