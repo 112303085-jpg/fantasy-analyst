@@ -108,7 +108,8 @@ def load_shared(sess: dict) -> SharedData:
     data = SharedData(
         schedule=store.load_schedule(), game_logs=store.load_game_logs(), injuries=inj.get("list", []),
         updated_at=datetime.fromisoformat(meta["updated_at"]) if meta.get("updated_at") else None,
-        injury_changed_at=datetime.fromisoformat(changed) if changed else None)
+        injury_changed_at=datetime.fromisoformat(changed) if changed else None,
+        ownership=store.get_blob("ownership", {})[0] or {})
     _shared_cache.update(at=time.time(), data=data)
     return data
 
@@ -256,6 +257,8 @@ def save_settings(request: Request, league_key: str, body: dict = Body(...)):
     if "move_limit" in body:
         v = body["move_limit"]
         cur["move_limit"] = None if v in (None, "", 0, "0") else max(1, min(30, int(v)))
+    if "protect_own" in body:
+        cur["protect_own"] = max(0, min(100, int(body["protect_own"])))
     if "stream_slots" in body:
         cur["stream_slots"] = max(1, min(8, int(body["stream_slots"] or 3)))
     if "stream_day" in body:

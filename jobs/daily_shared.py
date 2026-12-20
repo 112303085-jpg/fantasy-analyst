@@ -105,6 +105,12 @@ def main() -> int:
     with httpx.Client(follow_redirects=True) as client:
         todo, failed = (update_nba if source == "nba" else update_espn)(client, today)
         update_injuries(client, now)
+        try:
+            own = espn_api.fetch_ownership(client, today)
+            store.put_blob("ownership", own)
+            print(f"持有率：{len(own)} 人")
+        except Exception as e:  # 持有率只是參考，抓不到不影響其他資料
+            print(f"持有率抓取失敗：{e}")
     store.put_blob("shared_meta", {"updated_at": now.isoformat(), "source": source})
     print("完成")
     return 1 if todo and failed > todo // 2 else 0

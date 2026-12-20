@@ -264,7 +264,7 @@ function renderStreaming() {
     return `<div class="move">
       <div class="move-head"><div class="who">${i + 1}. 撿 <span class="add">${esc(mv.add.name)}</span>${statusBadge(mv.add.status)}　丟 <span class="drop">${esc(mv.drop.name)}</span></div>
         <div class="delta">${objDelta(mv.before, mv.after)}</div></div>
-      <div class="meta">${esc(mv.add.team_tw)} · ${esc((mv.add.positions || []).join("/"))} · 預估 ${mv.add.minutes} 分鐘${s.daily
+      <div class="meta">${esc(mv.add.team_tw)} · ${esc((mv.add.positions || []).join("/"))} · 預估 ${mv.add.minutes} 分鐘${mv.add.own != null ? ` · 持有率 ${Math.round(mv.add.own)}%` : ""}${mv.drop.own != null ? `；${esc(mv.drop.name)} 持有率 ${Math.round(mv.drop.own)}%` : ""}${s.daily
         ? (mv.drop_plays_target ? `；${esc(mv.drop.name)} 當天也有比賽` : `；${esc(mv.drop.name)} 當天沒有比賽`)
         : ""}</div>
       <div class="chips">${helped.map((h) => chip(h, false)).join("")}${hurt.map((h) => chip(h, true)).join("")}</div>
@@ -285,7 +285,7 @@ function renderStreaming() {
       ${s.daily && s.moves.length ? `<div class="note"><b>建議把 ${esc(s.moves[0].drop.name)} 的位置拿來每天 stream</b>：${objText(s.base)} → ${objText(s.moves[0].after)}。
         下面是 ${esc(s.target_label || "")} 撿誰最好（差距不大時，挑你看得順眼的就好）。</div>` : ""}
       <p class="sub">目前${objText(s.base)}。下面依「換完之後多贏幾類」排序${s.daily ? `，只列 ${esc(s.target_label || "")} 有比賽的自由球員` : ""}，每位只列最好的丟人選擇（${eff}${P.size ? `；已 punt：${[...P].join("、")}` : ""}）。</p>
-      ${(s.protected || []).length ? `<p class="sub">不會被建議丟掉的主力（百分位數 ${state.settings.protect_pct} 以上，或你鎖定的核心球員）：${s.protected.map(esc).join("、")}。可以在「設定」調整。</p>` : ""}
+      ${(s.protected || []).length ? `<p class="sub">不會被建議丟掉的人（百分位數 ${s.protect_pct} 以上、ESPN 持有率 ${s.protect_own}% 以上，或你鎖定的核心球員）：${s.protected.map(esc).join("、")}。可以在「設定」調整。</p>` : ""}
       ${moves}</div>${qHtml}`;
   document.querySelectorAll("#tab-streaming [data-day]").forEach((b) => b.onclick = async () => {
     try {
@@ -339,12 +339,15 @@ function renderSettings() {
       <input type="range" id="rw" min="0" max="100" step="5" value="${Math.round(s.recent_weight * 100)}"></div>
     <div class="setting"><h3>自動保護主力：百分位數 <span id="ppVal">${s.protect_pct ?? 80}</span> 以上</h3><p>這些人不會被建議丟掉。設成 0 就不保護。</p>
       <input type="range" id="pp" min="0" max="100" step="5" value="${s.protect_pct ?? 80}"></div>
+    <div class="setting"><h3>持有率保護：<span id="poVal">${s.protect_own ?? 60}</span>% 以上</h3><p>ESPN 被持有率到這個以上的人（大家都會搶的球員）不會被建議丟掉。設成 0 就不看持有率。</p>
+      <input type="range" id="po" min="0" max="100" step="5" value="${s.protect_own ?? 60}"></div>
     <div class="setting"><h3>核心球員</h3><p>勾選的球員不會被建議丟掉。</p>
       <div class="opts">${roster.map((p) => `<label><input type="checkbox" name="core" value="${esc(p.key)}" ${s.core_keys.includes(p.key) ? "checked" : ""}>${esc(p.name)}</label>`).join("")}</div></div>
     <div class="setting"><h3>持續登入</h3><p>開啟後，系統會加密保存你的 Yahoo 授權，每天在 waiver 處理前先幫你算好推薦，登入就能直接看。關閉時會刪除保存的授權。</p>${persistent}</div>
     <div class="setting"><button class="btn primary" id="saveSettings">儲存並重新計算</button></div></div>`;
   $("rw").oninput = (e) => { $("rwVal").textContent = `${e.target.value}%`; };
   $("pp").oninput = (e) => { $("ppVal").textContent = e.target.value; };
+  $("po").oninput = (e) => { $("poVal").textContent = e.target.value; };
   $("saveSettings").onclick = saveSettings;
   const t = $("persistToggle");
   if (t) t.onchange = async () => {
@@ -361,6 +364,7 @@ async function saveSettings() {
     punts: q('input[name=punt]:checked').map((e) => e.value),
     recent_weight: Number($("rw").value) / 100,
     protect_pct: Number($("pp").value),
+    protect_own: Number($("po").value),
     move_limit: q('input[name=ml]:checked')[0]?.value === "limit" ? Number($("mlN").value) : null,
     stream_slots: Number($("ssN").value) || 3,
     core_keys: q('input[name=core]:checked').map((e) => e.value),

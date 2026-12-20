@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timezone
 
+from app.data import espn_api
 from app.data.espn_api import parse_injuries, parse_scoreboard, parse_summary
 from app.models import Game
 
@@ -71,6 +72,7 @@ def test_daily_job_with_espn(tmp_path, monkeypatch):
     monkeypatch.setattr(espn_api, "fetch_scoreboard", sb)
     monkeypatch.setattr(espn_api, "fetch_summary", lambda c, g: parse_summary(SUMMARY, g))
     monkeypatch.setattr(espn_api, "fetch_injuries", lambda c: parse_injuries(INJURIES))
+    monkeypatch.setattr(espn_api, "fetch_ownership", lambda c, t: {"jaren jackson jr": 63.1})
     monkeypatch.setattr(job.time, "sleep", lambda s: None)
     assert job.main() == 0
     assert {g.game_id for g in store.load_schedule()} == {"401910133", "401910999"}
@@ -80,3 +82,14 @@ def test_daily_job_with_espn(tmp_path, monkeypatch):
     first = calls["sb"]
     job.main()                    # 第二次只會重抓最近幾天和未來的賽程
     assert calls["sb"] - first < first
+
+
+def test_parse_ownership():
+    from app.data.names import normalize_name
+    data = [{"fullName": "Jaren Jackson Jr.", "ownership": {"percentOwned": 63.14}},
+            {"fullName": "Jusuf Nurkić", "ownership": {"percentOwned": 12.0}},
+            {"fullName": "No Data"}]
+    own = espn_api.parse_ownership(data)
+    assert own[normalize_name("Jaren Jackson Jr.")] == 63.1
+    assert own[normalize_name("Jusuf Nurkic")] == 12.0      # 去掉重音也對得上
+    assert espn_api.espn_season(__import__("datetime").date(2026, 12, 20)) == 2027

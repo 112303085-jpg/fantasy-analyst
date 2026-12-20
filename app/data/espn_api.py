@@ -4,6 +4,7 @@ NBA 官方 CDN 會擋 Google Colab 這類雲端主機（回 403），ESPN 的 AP
 - 賽程：scoreboard?dates=YYYYMMDD（一次一天；查詢的日期就是美東比賽日）
 - box score：summary?event=<id>
 - 傷兵：injuries（含預計回歸日期）
+- 持有率：ESPN fantasy 的球員列表（percentOwned），當作「這個人有多少人搶」的參考
 """
 
 from __future__ import annotations
@@ -118,3 +119,34 @@ def fetch_injuries(client: httpx.Client) -> list[dict]:
     r = client.get(f"{BASE}/injuries", headers=HEADERS, timeout=30)
     r.raise_for_status()
     return parse_injuries(r.json())
+
+
+FANTASY_URL = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/{season}/players"
+
+
+def espn_season(today: date) -> int:
+    """ESPN 用球季結束的年份：2026-27 球季 = 2027。"""
+    return today.year + 1 if today.month >= 8 else today.year
+
+
+def parse_ownership(data: list) -> dict[str, float]:
+    """回傳 {正規化名字: 持有率 0-100}。"""
+    from app.data.names import normalize_name
+    out: dict[str, float] = {}
+    for p in data or []:
+        pct = (p.get("ownership") or {}).get("percentOwned")
+        name = p.get("fullName")
+        if name and pct is not None:
+            key = normalize_name(name)
+            out[key] = max(out.get(key, 0.0), round(float(pct), 1))
+    return out
+
+
+def fetch_ownership(client: httpx.Client, today: date) -> dict[str, float]:
+    import json
+    flt = {"players": {"limit": 1500, "sortPercOwned": {"sortPriority": 1, "sortAsc": False}}}
+    r = client.get(FANTASY_URL.format(season=espn_season(today)),
+                   params={"scoringPeriodId": 0, "view": "players_wl"},
+                   headers={**HEADERS, "X-Fantasy-Filter": json.dumps(flt)}, timeout=60)
+    r.raise_for_status()
+    return parse_ownership(r.json())

@@ -41,6 +41,7 @@ class Player:
     out_until: date | None = None    # 預計缺陣到哪一天（含，美東日期）
     role_notes: list[dict] = field(default_factory=list)  # 角色變化說明
     injury_note: str = ""
+    own: float | None = None          # ESPN 持有率（%）
 
     @property
     def is_out_status(self) -> bool:
@@ -104,3 +105,4 @@ class SharedData:
     injuries: list[dict]              # ESPN：name, team, status, return_date, comment
     updated_at: datetime | None = None
     injury_changed_at: datetime | None = None
+    ownership: dict = field(default_factory=dict)   # 正規化名字 → ESPN 持有率（%）

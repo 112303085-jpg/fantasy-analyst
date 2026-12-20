@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.analytics.allplay import all_play, averages_vs_league
+from app.data.names import normalize_name
 from app.analytics.gscore import GAMES_PER_WEEK, GScoreModel, build_pool
 from app.analytics.matchup import Simulator
 from app.analytics.projection import build_projections, scale_minutes
@@ -31,6 +32,7 @@ DEFAULT_SETTINGS = {
     "recent_weight": 0.7,
     "core_keys": [],
     "protect_pct": 80,           # 百分位數到這個以上的球員不會被建議丟掉（0 = 不保護）
+    "protect_own": 60,           # ESPN 持有率到這個 % 以上的球員不會被建議丟掉（0 = 不看）
     "move_limit": None,          # None = 沒有換人次數限制（每日 streaming）；數字 = 每週上限
     "stream_slots": 3,           # 每日 streaming：只考慮丟價值最低的幾位
     "stream_day": None,          # 每日 streaming 要看哪一天（美東日期 ISO）；None = 下一個比賽日
@@ -80,8 +82,10 @@ def analyze(league: LeagueData, shared: SharedData, user_settings: dict | None =
         matcher.add(pid, r["name"], r["team"])
 
     league_players: list[Player] = [p for t in league.teams for p in t.players] + league.free_agents
+    own = shared.ownership or {}
     for p in league_players:
         p.nba_id = matcher.match(p.name, p.team)
+        p.own = own.get(normalize_name(p.name))
 
     # 2. 傷病：Yahoo 狀態為主，ESPN 補預計回歸日期
     status_by_nba: dict[str, str] = {p.nba_id: p.status for p in league_players if p.nba_id}
@@ -165,7 +169,7 @@ def _player_row(p: Player, model: GScoreModel, punts) -> dict:
     row = {"key": p.key, "name": p.name, "team": p.team, "team_tw": team_name_tw(p.team),
            "positions": [x for x in p.positions if x not in {"Util", "G", "F"}] or p.positions,
            "status": p.status, "injury_note": p.injury_note, "notes": p.role_notes,
-           "selected_position": p.selected_position, "matched": p.proj is not None}
+           "selected_position": p.selected_position, "matched": p.proj is not None, "own": p.own}
     if p.proj is None:
         return row
     sc = model.scores(p.proj, punts)
@@ -220,6 +224,10 @@ def _objective_view(s: dict, scoring: str) -> dict:
 
 def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, now) -> dict:
     m = league.matchup
+
+    def own_of(p) -> float | None:
+        return p.own
+
     mine, opp = league.team(m.my_team_key), league.team(m.opp_team_key)
     ctx = StreamContext(
         my_players=mine.players, opp_players=opp.players, free_agents=league.free_agents,
@@ -227,9 +235,11 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
         week_start=m.week_start, week_end=m.week_end, today_us=today, now=now,
         current_me=m.current.get(m.my_team_key, {}), current_opp=m.current.get(m.opp_team_key, {}),
         scoring_type=scoring, punts=punts, core_keys=frozenset(cfg["core_keys"]),
-        protect_keys=frozenset(p.key for p in mine.players if p.proj and cfg.get("protect_pct")
-                               and model.total_percentile(model.scores(p.proj, punts)["total"], punts)
-                               >= cfg["protect_pct"]),
+        protect_keys=frozenset(p.key for p in mine.players
+                               if (p.proj and cfg.get("protect_pct")
+                                   and model.total_percentile(model.scores(p.proj, punts)["total"], punts)
+                                   >= cfg["protect_pct"])
+                               or (cfg.get("protect_own") and (own_of(p) or 0) >= cfg["protect_own"])),
         add_effective=cfg["add_effective"], move_limit=cfg.get("move_limit"),
         stream_slots=int(cfg.get("stream_slots") or 3),
         target_day=date.fromisoformat(cfg["stream_day"]) if cfg.get("stream_day") else None)
@@ -308,6 +318,7 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
         "matchup": matchup,
         "streaming": {"moves": moves, "effective_date": res["effective_date"].isoformat(),
                       "protected": [p.name for p in mine.players if p.key in ctx.protect_keys],
+                      "protect_own": cfg.get("protect_own"), "protect_pct": cfg.get("protect_pct"),
                       "daily": res["daily"], "move_limit": cfg.get("move_limit"),
                       "stream_slots": int(cfg.get("stream_slots") or 3),
                       "target_day": res["target_day"].isoformat() if res["target_day"] else None,
