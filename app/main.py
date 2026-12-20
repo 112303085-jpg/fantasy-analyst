@@ -253,6 +253,12 @@ def save_settings(request: Request, league_key: str, body: dict = Body(...)):
         cur["punts"] = [c for c in body["punts"] if c in CATEGORIES][:8]
     if "recent_weight" in body:
         cur["recent_weight"] = min(1.0, max(0.0, float(body["recent_weight"])))
+    if "move_limit" in body:
+        v = body["move_limit"]
+        cur["move_limit"] = None if v in (None, "", 0, "0") else max(1, min(30, int(v)))
+    if "stream_day" in body:
+        v = body["stream_day"]
+        cur["stream_day"] = v if (isinstance(v, str) and len(v) == 10) else None
     if "protect_pct" in body:
         cur["protect_pct"] = max(0, min(100, int(body["protect_pct"])))
     if "core_keys" in body:

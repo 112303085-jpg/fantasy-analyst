@@ -30,7 +30,9 @@ DEFAULT_SETTINGS = {
     "punts": [],
     "recent_weight": 0.7,
     "core_keys": [],
-    "protect_pct": 80,           # 百分位數到這個以上的球員不會被建議丟掉（0 = 不保護）
+    "protect_pct": 80,
+    "move_limit": None,          # None = 沒有換人次數限制（每日 streaming）；數字 = 每週上限
+    "stream_day": None,          # 每日 streaming 要看哪一天（美東日期 ISO）；None = 下一個比賽日           # 百分位數到這個以上的球員不會被建議丟掉（0 = 不保護）
 }
 
 
@@ -227,7 +229,8 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
         protect_keys=frozenset(p.key for p in mine.players if p.proj and cfg.get("protect_pct")
                                and model.total_percentile(model.scores(p.proj, punts)["total"], punts)
                                >= cfg["protect_pct"]),
-        add_effective=cfg["add_effective"])
+        add_effective=cfg["add_effective"], move_limit=cfg.get("move_limit"),
+        target_day=date.fromisoformat(cfg["stream_day"]) if cfg.get("stream_day") else None)
     res = evaluate(ctx, model, Simulator())
     base = res["base"]
 
@@ -238,6 +241,14 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
 
     def labels(team: str, dates: list[date]) -> list[str]:
         return [tw_label(game_time[(team, d)]) for d in dates if (team, d) in game_time]
+
+    day_time: dict[date, datetime] = {}
+    for g in shared.schedule:
+        if g.us_date not in day_time or g.start_utc < day_time[g.us_date]:
+            day_time[g.us_date] = g.start_utc
+
+    def day_label(d: date | None) -> str | None:
+        return tw_label(day_time[d]) if d in day_time else None
 
     cur_me = {c: cat_value(ctx.current_me, c) for c in CATEGORIES}
     cur_opp = {c: cat_value(ctx.current_opp, c) for c in CATEGORIES}
@@ -272,6 +283,7 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
             "drop": _player_row(mv["drop"], model, punts),
             "add_games": labels(mv["add"].team, mv["add_games"]),
             "drop_games": labels(mv["drop"].team, mv["drop_games"]),
+            "drop_plays_target": mv.get("drop_plays_target", False),
             "before": _objective_view(base["rank"], scoring), "after": _objective_view(mv["rank"], scoring),
             "after_true": _objective_view(mv["true"], scoring),
             "delta": round(mv["rank"]["objective"] - base["rank"]["objective"], 4),
@@ -294,6 +306,10 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
         "matchup": matchup,
         "streaming": {"moves": moves, "effective_date": res["effective_date"].isoformat(),
                       "protected": [p.name for p in mine.players if p.key in ctx.protect_keys],
+                      "daily": res["daily"], "move_limit": cfg.get("move_limit"),
+                      "target_day": res["target_day"].isoformat() if res["target_day"] else None,
+                      "target_label": day_label(res["target_day"]),
+                      "days": [{"date": d.isoformat(), "label": day_label(d)} for d in res["days"]],
                       "no_free_agents": not league.free_agents,
                       "add_effective": cfg["add_effective"], "base": _objective_view(base["rank"], scoring),
                       "candidates_considered": len({mv["add"].key for mv in res["moves"]})},

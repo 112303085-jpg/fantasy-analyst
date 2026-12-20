@@ -38,6 +38,8 @@ class StreamContext:
     core_keys: frozenset[str] = frozenset()
     protect_keys: frozenset[str] = frozenset()   # 自動保護（百分位數高）的球員
     add_effective: str = "same"     # "same" 當天生效、"next" 隔天生效
+    move_limit: int | None = None   # None = 沒有換人次數限制（每日 streaming）；數字 = 每週上限
+    target_day: date | None = None  # 每日 streaming 要看哪一天（美東日期）；None = 下一個比賽日
 
 
 def _values(players: list[Player], model: GScoreModel, punts) -> dict[str, float]:
@@ -72,32 +74,52 @@ def evaluate(ctx: StreamContext, model: GScoreModel, sim: Simulator | None = Non
         return [d for d in sorted(games) if d >= start and p.team in games[d]
                 and not is_out_on(p, d, ctx.today_us)]
 
-    cands = [p for p in ctx.free_agents
-             if p.proj is not None and p.proj.minutes >= MIN_MINUTES and games_from(p, eff)]
-    for p in cands:
-        p._gw = len(games_from(p, eff))   # type: ignore[attr-defined]
+    # 沒有換人限制：每日 streaming，只看目標那一天（隔天可以再換人，所以場數不重要）
+    daily = ctx.move_limit is None
+    days = sorted(d for d in games if d >= eff)
+    target = None
+    if daily and days:
+        target = ctx.target_day if ctx.target_day in days else days[0]
+
+    def plays_target(p: Player) -> bool:
+        return target is not None and p.team in games.get(target, set()) and not is_out_on(p, target, ctx.today_us)
+
+    cands = [p for p in ctx.free_agents if p.proj is not None and p.proj.minutes >= MIN_MINUTES
+             and (plays_target(p) if daily else games_from(p, eff))]
     chosen: dict[str, Player] = {}
-    for p in sorted(cands, key=lambda p: values.get(p.key, 0) * p._gw, reverse=True)[:TOP_K]:
+    # 候選人只看球員本身的價值，不乘場數
+    for p in sorted(cands, key=lambda p: values.get(p.key, 0), reverse=True)[:TOP_K]:
         chosen[p.key] = p
     # 各類別的專家（為了本週 punt 試算，例如罰球很差但籃板很強的長人）
     for cat in CATEGORIES:
-        ranked = sorted(cands, key=lambda p: model.cat_g(p.proj, cat) * p._gw, reverse=True)
+        ranked = sorted(cands, key=lambda p: model.cat_g(p.proj, cat), reverse=True)
         for p in ranked[:SPECIALISTS_PER_CAT]:
             chosen.setdefault(p.key, p)
 
     droppable = [p for p in ctx.my_players if p.key not in ctx.core_keys and p.key not in ctx.protect_keys
                  and p.selected_position not in {"IL", "IL+"}]
 
+    if daily and target is not None:
+        other_days = {d: t for d, t in games.items() if d != target}
+        base_other = counted_games(ctx.my_players, other_days, ctx.roster_slots, values, ctx.today_us)
+
     moves = []
     for add in chosen.values():
         for drop in droppable:
-            # 丟掉的人：生效日之後的比賽不再算；撿來的人：生效日起才算
-            roster = [p for p in ctx.my_players if p.key != drop.key]
-            dropped_tail = replace(drop, key=drop.key + "#before")
-            add_p = add
-            counts_roster = roster + [dropped_tail, add_p]
-            # 先算整份名單在每天的先發，再把生效日的限制套上
-            counts = _counts_with_effective(counts_roster, dropped_tail, add_p, games, ctx, values, eff)
+            if daily and target is not None:
+                # 只換目標那一天：其他天維持原名單（之後每天都可以再 stream）
+                day_roster = [p for p in ctx.my_players if p.key != drop.key] + [add]
+                c_day = counted_games(day_roster, {target: games[target]}, ctx.roster_slots, values, ctx.today_us)
+                counts = dict(base_other)
+                for k, v in c_day.items():
+                    counts[k] = counts.get(k, 0) + v
+                counts_roster = ctx.my_players + [add]
+            else:
+                # 丟掉的人：生效日之後的比賽不再算；撿來的人：生效日起才算
+                roster = [p for p in ctx.my_players if p.key != drop.key]
+                dropped_tail = replace(drop, key=drop.key + "#before")
+                counts_roster = roster + [dropped_tail, add]
+                counts = _counts_with_effective(counts_roster, dropped_tail, add, games, ctx, values, eff)
             out = sim.run(cur_me, remaining_dist(counts_roster, counts), cur_opp, rem_opp)
             moves.append({
                 "add": add, "drop": drop, "outcomes": out,
@@ -106,6 +128,7 @@ def evaluate(ctx: StreamContext, model: GScoreModel, sim: Simulator | None = Non
                 "true": summarize(out, ctx.scoring_type),
                 "add_games": games_from(add, eff),
                 "drop_games": games_from(drop, eff),
+                "drop_plays_target": plays_target(drop),
             })
 
     moves.sort(key=lambda m: m["rank"]["objective"], reverse=True)
@@ -114,6 +137,7 @@ def evaluate(ctx: StreamContext, model: GScoreModel, sim: Simulator | None = Non
                  "outcomes": base_out},
         "moves": moves,
         "rank_cats": rank_cats,
+        "daily": daily, "target_day": target, "days": days,
         "effective_date": eff,
         "games_by_date": games,
     }

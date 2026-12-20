@@ -264,7 +264,9 @@ function renderStreaming() {
     return `<div class="move">
       <div class="move-head"><div class="who">${i + 1}. 撿 <span class="add">${esc(mv.add.name)}</span>${statusBadge(mv.add.status)}　丟 <span class="drop">${esc(mv.drop.name)}</span></div>
         <div class="delta">${objDelta(mv.before, mv.after)}</div></div>
-      <div class="meta">${esc(mv.add.team_tw)} · ${esc((mv.add.positions || []).join("/"))} · 預估 ${mv.add.minutes} 分鐘 · 這週還有 <b>${mv.add_games.length} 場</b>（${mv.add_games.join("、")}）；丟掉的 ${esc(mv.drop.name)} 這週還有 <b>${(mv.drop_games || []).length} 場</b></div>
+      <div class="meta">${esc(mv.add.team_tw)} · ${esc((mv.add.positions || []).join("/"))} · 預估 ${mv.add.minutes} 分鐘${s.daily
+        ? (mv.drop_plays_target ? `；${esc(mv.drop.name)} 當天也有比賽` : `；${esc(mv.drop.name)} 當天沒有比賽`)
+        : ""}</div>
       <div class="chips">${helped.map((h) => chip(h, false)).join("")}${hurt.map((h) => chip(h, true)).join("")}</div>
       ${why ? `<div class="note">${why}</div>` : ""}${alt}</div>`;
   }).join("") : `<p class="empty">自由球員裡沒有比現在名單更好的人，這週不用換。</p>`;
@@ -277,9 +279,20 @@ function renderStreaming() {
   const eff = s.add_effective === "same" ? "撿人當天生效" : "撿人隔天生效";
   $("tab-streaming").innerHTML = `
     <div class="card"><h2>Streaming 推薦</h2>
-      <p class="sub">目前${objText(s.base)}。下面依「換完之後多贏幾類」排序，每位自由球員只列最好的丟人選擇（${eff}${P.size ? `；已 punt：${[...P].join("、")}` : ""}）。</p>
+      ${s.daily ? `<p class="sub">沒有換人次數限制：每天 streaming，只看你選的那一天，隔天再換別人。</p>
+      <div class="opts daypick">${(s.days || []).map((x) => `<button class="btn ${x.date === s.target_day ? "primary" : ""}" data-day="${x.date}">${esc(x.label || x.date)}</button>`).join("")}</div>`
+        : `<p class="sub">每週最多換 ${s.move_limit} 次：撿來的人會留到週末，所以看整週。</p>`}
+      <p class="sub">目前${objText(s.base)}。下面依「換完之後多贏幾類」排序${s.daily ? `，只列 ${esc(s.target_label || "")} 有比賽的自由球員` : ""}，每位只列最好的丟人選擇（${eff}${P.size ? `；已 punt：${[...P].join("、")}` : ""}）。</p>
       ${(s.protected || []).length ? `<p class="sub">不會被建議丟掉的主力（百分位數 ${state.settings.protect_pct} 以上，或你鎖定的核心球員）：${s.protected.map(esc).join("、")}。可以在「設定」調整。</p>` : ""}
       ${moves}</div>${qHtml}`;
+  document.querySelectorAll("#tab-streaming [data-day]").forEach((b) => b.onclick = async () => {
+    try {
+      await api(`/api/settings/${encodeURIComponent(state.leagueKey)}`, { method: "POST", body: JSON.stringify({ stream_day: b.dataset.day }) });
+      state.settings.stream_day = b.dataset.day;
+      await loadLeague(true);
+      document.querySelector('button[data-tab="streaming"]')?.click();
+    } catch (e) { showError(e.message); }
+  });
 }
 
 function renderAllplay() {
@@ -314,11 +327,14 @@ function renderSettings() {
       <div class="opts">${radio("scoring", "", s.scoring_type || "", "跟著聯盟")}${radio("scoring", "each", s.scoring_type || "", "每類各算勝負")}${radio("scoring", "most", s.scoring_type || "", "贏多數類別才算贏")}</div></div>
     <div class="setting"><h3>撿人生效時間</h3><p>你的聯盟撿自由球員之後，是當天就能上場，還是隔天才能上？</p>
       <div class="opts">${radio("eff", "same", s.add_effective, "當天")}${radio("eff", "next", s.add_effective, "隔天")}</div></div>
+    <div class="setting"><h3>換人次數限制</h3><p>沒有限制就每天 streaming（只看單一天，不看場數）；有限制就看整週。</p>
+      <div class="opts">${radio("ml", "none", s.move_limit ? "limit" : "none", "沒有限制")}${radio("ml", "limit", s.move_limit ? "limit" : "none", "有限制：每週")}
+        <input type="number" id="mlN" min="1" max="30" value="${s.move_limit || 4}" style="width:60px"> 次</div></div>
     <div class="setting"><h3>Punt 類別</h3><p>勾選的類別不算進球員價值，streaming 推薦也不會為了這些類別撿人。</p>
       <div class="opts">${CATS.map((c) => `<label><input type="checkbox" name="punt" value="${c}" ${s.punts.includes(c) ? "checked" : ""}>${c}</label>`).join("")}</div></div>
     <div class="setting"><h3>近況比重：<span id="rwVal">${Math.round(s.recent_weight * 100)}%</span></h3><p>0% 只看整季平均，100% 只看近 14 天。</p>
       <input type="range" id="rw" min="0" max="100" step="5" value="${Math.round(s.recent_weight * 100)}"></div>
-    <div class="setting"><h3>自動保護主力：百分位數 <span id="ppVal">${s.protect_pct ?? 80}</span> 以上</h3><p>這些人不會被建議丟掉（Streaming 只看這週，容易為了場次叫你丟長期主力）。設成 0 就不保護。</p>
+    <div class="setting"><h3>自動保護主力：百分位數 <span id="ppVal">${s.protect_pct ?? 80}</span> 以上</h3><p>這些人不會被建議丟掉。設成 0 就不保護。</p>
       <input type="range" id="pp" min="0" max="100" step="5" value="${s.protect_pct ?? 80}"></div>
     <div class="setting"><h3>核心球員</h3><p>勾選的球員不會被建議丟掉。</p>
       <div class="opts">${roster.map((p) => `<label><input type="checkbox" name="core" value="${esc(p.key)}" ${s.core_keys.includes(p.key) ? "checked" : ""}>${esc(p.name)}</label>`).join("")}</div></div>
@@ -342,6 +358,7 @@ async function saveSettings() {
     punts: q('input[name=punt]:checked').map((e) => e.value),
     recent_weight: Number($("rw").value) / 100,
     protect_pct: Number($("pp").value),
+    move_limit: q('input[name=ml]:checked')[0]?.value === "limit" ? Number($("mlN").value) : null,
     core_keys: q('input[name=core]:checked').map((e) => e.value),
   };
   try {

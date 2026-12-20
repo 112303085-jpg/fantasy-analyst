@@ -32,6 +32,19 @@ def test_demo_flow(tmp_path, monkeypatch):
     r2 = c.get(f"/api/league/{key}?refresh=1").json()
     assert r2["settings"]["punts"] == ["AST", "FT%"]
 
+    # 沒有換人限制 → 每日 streaming：只列目標那天有比賽的自由球員
+    st = r2["streaming"]
+    assert st["daily"] is True and st["move_limit"] is None
+    if st["days"]:
+        day = st["days"][-1]["date"]
+        c.post(f"/api/settings/{key}", json={"stream_day": day})
+        st2 = c.get(f"/api/league/{key}?refresh=1").json()["streaming"]
+        assert st2["target_day"] == day
+    # 有換人限制 → 看整週
+    c.post(f"/api/settings/{key}", json={"move_limit": 4})
+    st3 = c.get(f"/api/league/{key}?refresh=1").json()["streaming"]
+    assert st3["daily"] is False and st3["move_limit"] == 4
+
     assert c.post("/api/persistent", json={"enabled": True}).status_code == 400   # 示範模式不行
     assert c.get("/api/status").status_code == 200
 
