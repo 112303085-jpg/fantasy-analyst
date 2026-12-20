@@ -16,7 +16,7 @@ GUARDS, WINGS, BIGS = {"PG", "SG", "G"}, {"SF", "F", "SG"}, {"PF", "C", "F"}
 MIN_STAR_MINUTES = 18.0      # 缺陣球員至少要有這麼多上場時間，才值得重新分配
 WINDOW_DAYS = 45
 PRIOR_GAMES = 3.0            # 有他／沒他樣本少於這個數時，比較依賴重新分配
-MAX_MINUTES = 38.0
+MAX_MINUTES = 36.0
 MAX_BOOST = 12.0             # 單一球員最多加幾分鐘
 RECENT_TEAM_GAMES = 5        # 看缺陣球員在球隊最近幾場有沒有上場
 
@@ -59,9 +59,15 @@ def minute_adjustments(logs: list[dict], out_ids: set[str], returning_ids: set[s
     adj: dict[str, dict] = {}
 
     def bump(pid: str, delta: float, note: dict):
-        cur = adj.setdefault(pid, {"minutes": base_minutes.get(pid, 0.0), "notes": []})
-        cur["minutes"] = min(MAX_MINUTES, max(0.0, cur["minutes"] + delta))
-        cur["notes"].append(note)
+        base = base_minutes.get(pid, 0.0)
+        cur = adj.setdefault(pid, {"minutes": base, "notes": []})
+        # 越接近上限加得越少：最多只補到「目前和上限之間的一半」
+        ceiling = max(base, base + 0.5 * (MAX_MINUTES - base))
+        new = min(ceiling, max(0.0, cur["minutes"] + delta))
+        note = {**note, "delta": round(new - cur["minutes"], 1)}
+        cur["minutes"] = new
+        if abs(note["delta"]) >= 0.5:
+            cur["notes"].append(note)
 
     for star in out_ids:
         team = team_of.get(star)

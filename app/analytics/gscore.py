@@ -33,7 +33,12 @@ def _cat_mean_var(p: Projection, cat: str, lg_pct: dict[str, float]) -> tuple[fl
 
 
 class GScoreModel:
-    def __init__(self, pool: dict[str, Projection], games_per_week: float = GAMES_PER_WEEK):
+    """pool：決定平均與標準差的球員池（約聯盟隊數 × 13 人）。
+    reference：算百分位數時拿來比較的球員（預設＝pool；建議放所有有固定上場的球員，
+    不然掉出池子的人百分位數都會是 0）。"""
+
+    def __init__(self, pool: dict[str, Projection], games_per_week: float = GAMES_PER_WEEK,
+                 reference: dict[str, Projection] | None = None):
         self.gpw = games_per_week
         self.lg_pct: dict[str, float] = {}
         for cat, (made, att) in PCT_CATS.items():
@@ -49,10 +54,12 @@ class GScoreModel:
             mu = float(means.mean()) if len(means) else 0.0
             sigma2 = float(means.var()) if len(means) else 1.0
             self.params[cat] = (mu, sigma2, tau2)
-        # 先算出池內每位球員的 G，作為百分位數的參考
+        # 百分位數的比較對象
+        ref = reference if reference else pool
         for cat in CATEGORIES:
-            self.pool_values[cat] = np.sort([self.cat_g(p, cat) for p in pool.values()])
-        self.pool_projs = list(pool.values())
+            self.pool_values[cat] = np.sort([self.cat_g(p, cat) for p in ref.values()])
+        self.pool_projs = list(ref.values())
+        self._total_cache: dict[frozenset, np.ndarray] = {}
 
     def cat_g(self, p: Projection, cat: str) -> float:
         mu, sigma2, tau2 = self.params[cat]
@@ -72,8 +79,11 @@ class GScoreModel:
         return float(100.0 * np.searchsorted(arr, g, side="right") / len(arr))
 
     def total_percentile(self, total: float, punts: set[str]) -> float:
-        totals = np.sort([sum(self.cat_g(p, c) for c in CATEGORIES if c not in punts)
-                          for p in self.pool_projs])
+        key = frozenset(punts)
+        if key not in self._total_cache:
+            self._total_cache[key] = np.sort([sum(self.cat_g(p, c) for c in CATEGORIES if c not in punts)
+                                              for p in self.pool_projs])
+        totals = self._total_cache[key]
         return float(100.0 * np.searchsorted(totals, total, side="right") / max(len(totals), 1))
 
 

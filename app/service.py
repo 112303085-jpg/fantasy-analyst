@@ -133,7 +133,8 @@ def analyze(league: LeagueData, shared: SharedData, user_settings: dict | None =
 
     # 3. G-score
     pool = build_pool(base_projs, league.settings.num_teams * 13)
-    model = GScoreModel(pool)
+    regulars = {k: p for k, p in base_projs.items() if p.minutes >= 15 and p.games >= 5}
+    model = GScoreModel(pool, reference=regulars or pool)
 
     result = {
         "league": {"key": league.settings.league_key, "name": league.settings.name,
