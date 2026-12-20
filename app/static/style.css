@@ -163,3 +163,21 @@ textarea { font: inherit; font-size: 12px; border: 1px solid var(--line); border
   .kpi .v { font-size: 20px; }
   th, td { padding: 5px 6px; }
 }
+
+/* 最上方的常用設定 */
+.quick { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 10px; }
+.q-row { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+.q-row + .q-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.q-field { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.q-field > span { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; }
+.q-field select { font-size: 13px; padding: 4px 8px; }
+.q-field input[type=number] { width: 52px; padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--ink); }
+.q-field em { font-style: normal; color: var(--muted); font-size: 12px; }
+.q-cats { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.q-cat { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 3px; border: 1px solid var(--line); background: var(--card);
+  color: var(--ink); cursor: pointer; }
+.q-cat:hover { border-color: var(--brand); }
+.q-cat.on { background: var(--muted); border-color: var(--muted); color: #fff; text-decoration: line-through; }
+.q-sugg { font-size: 13px; display: inline-flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border-radius: var(--radius);
+  background: var(--accent-soft); border-left: 3px solid var(--brand); }
+.q-sugg .btn { padding: 3px 12px; }

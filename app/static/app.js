@@ -122,7 +122,45 @@ function renderAll() {
   if (manual && !d.overview.players.length && state.tab === "overview") selectTab("manual");
   if (!manual && state.tab === "manual") selectTab("overview");
   if (manual) renderManual(); else $("tab-manual").innerHTML = "";
-  renderOverview(); renderMatchup(); renderStreaming(); renderAllplay(); renderSettings();
+  renderQuick(); renderOverview(); renderMatchup(); renderStreaming(); renderAllplay(); renderSettings();
+}
+
+// 常用設定放在最上面：改了就直接重新計算
+function renderQuick() {
+  const s = state.settings, d = state.data, P = punts();
+  const opt = (v, cur, label) => `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${label}</option>`;
+  const lg = d.league.league_scoring_type === "most" ? "贏多數類別" : "每類各算";
+  const ml = s.move_limit ? "limit" : "none";
+  const wp = (d.weekly_punts || [])[0];
+  const sugg = wp ? `<div class="q-sugg">本週建議放掉 <b>${wp.punt.join("、")}</b>：本週勝率 ${pctStr(wp.baseline.p_win)} → ${pctStr(wp.after.p_win)}
+      <button class="btn primary" id="qApplyPunt">套用</button></div>` : "";
+  $("quickbar").innerHTML = `
+    <div class="q-row">
+      <label class="q-field"><span>計分方式</span><select id="qScoring">${opt("", s.scoring_type || "", `跟著聯盟（${lg}）`)}${opt("each", s.scoring_type || "", "每類各算勝負")}${opt("most", s.scoring_type || "", "贏多數類別才算贏")}</select></label>
+      <label class="q-field"><span>換人次數</span><select id="qMl">${opt("none", ml, "沒有限制（每天 stream）")}${opt("limit", ml, "有限制")}</select>
+        <input type="number" id="qMlN" min="1" max="30" value="${s.move_limit || 4}" ${s.move_limit ? "" : "hidden"}><em ${s.move_limit ? "" : "hidden"}>次／週</em></label>
+      <label class="q-field"><span>撿人生效</span><select id="qEff">${opt("same", s.add_effective, "當天")}${opt("next", s.add_effective, "隔天")}</select></label>
+    </div>
+    <div class="q-row">
+      <div class="q-field"><span>Punt 類別</span><div class="q-cats">${CATS.map((c) => `<button class="q-cat ${P.has(c) ? "on" : ""}" data-cat="${c}">${c}</button>`).join("")}</div></div>
+      ${sugg}
+    </div>`;
+  const save = async (body) => {
+    try {
+      await api(`/api/settings/${encodeURIComponent(state.leagueKey)}`, { method: "POST", body: JSON.stringify(body) });
+      await loadLeague(true);
+    } catch (e) { showError(e.message); }
+  };
+  $("qScoring").onchange = (e) => save({ scoring_type: e.target.value || null });
+  $("qEff").onchange = (e) => save({ add_effective: e.target.value });
+  $("qMl").onchange = (e) => save({ move_limit: e.target.value === "limit" ? Number($("qMlN").value) || 4 : null });
+  $("qMlN").onchange = (e) => save({ move_limit: Number(e.target.value) || 4 });
+  document.querySelectorAll("#quickbar .q-cat").forEach((b) => b.onclick = () => {
+    const next = new Set(P); next.has(b.dataset.cat) ? next.delete(b.dataset.cat) : next.add(b.dataset.cat);
+    save({ punts: [...next] });
+  });
+  const ap = $("qApplyPunt");
+  if (ap) ap.onclick = () => save({ punts: [...new Set([...P, ...wp.punt])] });
 }
 
 function selectTab(tab) {
@@ -325,16 +363,9 @@ function renderSettings() {
   const persistent = state.me.demo || state.me.local ? `<p class="sub">${state.me.local ? "個人模式（Colab）沒有一直開著的主機，所以不能預先計算；每次打開時當場算。" : "示範模式不能開啟持續登入。"}</p>` :
     `<label><input type="checkbox" id="persistToggle" ${state.me.persistent ? "checked" : ""}> 開啟持續登入</label>`;
   $("tab-settings").innerHTML = `<div class="card">
-    <div class="setting"><h3>計分方式</h3><p>預設跟著聯盟設定（目前偵測為：${d.league.league_scoring_type === "most" ? "贏多數類別才算贏" : "每類各算勝負"}）。</p>
-      <div class="opts">${radio("scoring", "", s.scoring_type || "", "跟著聯盟")}${radio("scoring", "each", s.scoring_type || "", "每類各算勝負")}${radio("scoring", "most", s.scoring_type || "", "贏多數類別才算贏")}</div></div>
-    <div class="setting"><h3>撿人生效時間</h3><p>你的聯盟撿自由球員之後，是當天就能上場，還是隔天才能上？</p>
-      <div class="opts">${radio("eff", "same", s.add_effective, "當天")}${radio("eff", "next", s.add_effective, "隔天")}</div></div>
-    <div class="setting"><h3>換人次數限制</h3><p>沒有限制就每天 streaming（只看單一天，不看場數）；有限制就看整週。</p>
-      <div class="opts">${radio("ml", "none", s.move_limit ? "limit" : "none", "沒有限制")}${radio("ml", "limit", s.move_limit ? "limit" : "none", "有限制：每週")}
-        <input type="number" id="mlN" min="1" max="30" value="${s.move_limit || 4}" style="width:60px"> 次</div>
-      <p>沒有限制時，只考慮丟掉名單裡最弱的 <input type="number" id="ssN" min="1" max="8" value="${s.stream_slots || 3}" style="width:50px"> 位（streaming 用的位置）。</p></div>
-    <div class="setting"><h3>Punt 類別</h3><p>勾選的類別不算進球員價值，streaming 推薦也不會為了這些類別撿人。</p>
-      <div class="opts">${CATS.map((c) => `<label><input type="checkbox" name="punt" value="${c}" ${s.punts.includes(c) ? "checked" : ""}>${c}</label>`).join("")}</div></div>
+    <p class="sub" style="margin-top:12px">計分方式、換人次數、撿人生效時間和 punt 類別在頁面最上方。這裡是進階設定。</p>
+    <div class="setting"><h3>Streaming 位置</h3>
+      <p>沒有換人限制時，只考慮丟掉名單裡最弱的 <input type="number" id="ssN" min="1" max="8" value="${s.stream_slots || 3}" style="width:50px"> 位（streaming 用的位置）。</p></div>
     <div class="setting"><h3>近況比重：<span id="rwVal">${Math.round(s.recent_weight * 100)}%</span></h3><p>0% 只看整季平均，100% 只看近 14 天。</p>
       <input type="range" id="rw" min="0" max="100" step="5" value="${Math.round(s.recent_weight * 100)}"></div>
     <div class="setting"><h3>自動保護主力：百分位數 <span id="ppVal">${s.protect_pct ?? 80}</span> 以上</h3><p>這些人不會被建議丟掉。設成 0 就不保護。</p>
@@ -359,13 +390,9 @@ function renderSettings() {
 async function saveSettings() {
   const q = (sel) => [...document.querySelectorAll(sel)];
   const body = {
-    scoring_type: (q('input[name=scoring]:checked')[0]?.value) || null,
-    add_effective: q('input[name=eff]:checked')[0]?.value || "same",
-    punts: q('input[name=punt]:checked').map((e) => e.value),
     recent_weight: Number($("rw").value) / 100,
     protect_pct: Number($("pp").value),
     protect_own: Number($("po").value),
-    move_limit: q('input[name=ml]:checked')[0]?.value === "limit" ? Number($("mlN").value) : null,
     stream_slots: Number($("ssN").value) || 3,
     core_keys: q('input[name=core]:checked').map((e) => e.value),
   };
