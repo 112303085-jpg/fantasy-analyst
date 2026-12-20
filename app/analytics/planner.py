@@ -95,7 +95,9 @@ def make_plan(ctx: StreamContext, model: GScoreModel) -> dict:
     def score(out) -> float:
         return summarize(out, ctx.scoring_type, rank_cats)["objective"]
 
-    fa_ok = [p for p in ctx.free_agents if p.proj is not None and p.proj.minutes >= MIN_MINUTES]
+    # 自由球員標示缺陣、又不知道什麼時候回來的，不推薦撿
+    fa_ok = [p for p in ctx.free_agents if p.proj is not None and p.proj.minutes >= MIN_MINUTES
+             and not (p.is_out_status and p.out_until is None)]
 
     def candidates(pool: list[Player]) -> list[Player]:
         chosen: dict[str, Player] = {}
@@ -194,4 +196,6 @@ def strengths(model: GScoreModel, p: Player, punts, top: int = 3) -> list[str]:
     if p.proj is None:
         return []
     gs = [(c, model.cat_g(p.proj, c)) for c in CATEGORIES if c not in punts]
-    return [c for c, g in sorted(gs, key=lambda x: x[1], reverse=True) if g > 0.2][:top]
+    # 「少失誤」對低使用率的人很常見、參考價值低，排在最後
+    ranked = sorted(gs, key=lambda x: (x[0] != "TO", x[1]), reverse=True)
+    return [c for c, g in ranked if g > 0.2][:top]
