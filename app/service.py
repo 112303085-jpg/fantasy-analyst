@@ -30,9 +30,10 @@ DEFAULT_SETTINGS = {
     "punts": [],
     "recent_weight": 0.7,
     "core_keys": [],
-    "protect_pct": 80,
+    "protect_pct": 80,           # 百分位數到這個以上的球員不會被建議丟掉（0 = 不保護）
     "move_limit": None,          # None = 沒有換人次數限制（每日 streaming）；數字 = 每週上限
-    "stream_day": None,          # 每日 streaming 要看哪一天（美東日期 ISO）；None = 下一個比賽日           # 百分位數到這個以上的球員不會被建議丟掉（0 = 不保護）
+    "stream_slots": 3,           # 每日 streaming：只考慮丟價值最低的幾位
+    "stream_day": None,          # 每日 streaming 要看哪一天（美東日期 ISO）；None = 下一個比賽日
 }
 
 
@@ -230,6 +231,7 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
                                and model.total_percentile(model.scores(p.proj, punts)["total"], punts)
                                >= cfg["protect_pct"]),
         add_effective=cfg["add_effective"], move_limit=cfg.get("move_limit"),
+        stream_slots=int(cfg.get("stream_slots") or 3),
         target_day=date.fromisoformat(cfg["stream_day"]) if cfg.get("stream_day") else None)
     res = evaluate(ctx, model, Simulator())
     base = res["base"]
@@ -307,6 +309,7 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
         "streaming": {"moves": moves, "effective_date": res["effective_date"].isoformat(),
                       "protected": [p.name for p in mine.players if p.key in ctx.protect_keys],
                       "daily": res["daily"], "move_limit": cfg.get("move_limit"),
+                      "stream_slots": int(cfg.get("stream_slots") or 3),
                       "target_day": res["target_day"].isoformat() if res["target_day"] else None,
                       "target_label": day_label(res["target_day"]),
                       "days": [{"date": d.isoformat(), "label": day_label(d)} for d in res["days"]],

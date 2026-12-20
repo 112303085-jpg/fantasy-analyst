@@ -279,7 +279,7 @@ function renderStreaming() {
   const eff = s.add_effective === "same" ? "撿人當天生效" : "撿人隔天生效";
   $("tab-streaming").innerHTML = `
     <div class="card"><h2>Streaming 推薦</h2>
-      ${s.daily ? `<p class="sub">沒有換人次數限制：每天 streaming，只看你選的那一天，隔天再換別人。</p>
+      ${s.daily ? `<p class="sub">沒有換人次數限制：每天 streaming。只看你選的那一天撿誰最好，之後幾天那個位置也會繼續換人，所以不比場數；只會丟名單裡最弱的 ${s.stream_slots || 3} 位。</p>
       <div class="opts daypick">${(s.days || []).map((x) => `<button class="btn ${x.date === s.target_day ? "primary" : ""}" data-day="${x.date}">${esc(x.label || x.date)}</button>`).join("")}</div>`
         : `<p class="sub">每週最多換 ${s.move_limit} 次：撿來的人會留到週末，所以看整週。</p>`}
       <p class="sub">目前${objText(s.base)}。下面依「換完之後多贏幾類」排序${s.daily ? `，只列 ${esc(s.target_label || "")} 有比賽的自由球員` : ""}，每位只列最好的丟人選擇（${eff}${P.size ? `；已 punt：${[...P].join("、")}` : ""}）。</p>
@@ -329,7 +329,8 @@ function renderSettings() {
       <div class="opts">${radio("eff", "same", s.add_effective, "當天")}${radio("eff", "next", s.add_effective, "隔天")}</div></div>
     <div class="setting"><h3>換人次數限制</h3><p>沒有限制就每天 streaming（只看單一天，不看場數）；有限制就看整週。</p>
       <div class="opts">${radio("ml", "none", s.move_limit ? "limit" : "none", "沒有限制")}${radio("ml", "limit", s.move_limit ? "limit" : "none", "有限制：每週")}
-        <input type="number" id="mlN" min="1" max="30" value="${s.move_limit || 4}" style="width:60px"> 次</div></div>
+        <input type="number" id="mlN" min="1" max="30" value="${s.move_limit || 4}" style="width:60px"> 次</div>
+      <p>沒有限制時，只考慮丟掉名單裡最弱的 <input type="number" id="ssN" min="1" max="8" value="${s.stream_slots || 3}" style="width:50px"> 位（streaming 用的位置）。</p></div>
     <div class="setting"><h3>Punt 類別</h3><p>勾選的類別不算進球員價值，streaming 推薦也不會為了這些類別撿人。</p>
       <div class="opts">${CATS.map((c) => `<label><input type="checkbox" name="punt" value="${c}" ${s.punts.includes(c) ? "checked" : ""}>${c}</label>`).join("")}</div></div>
     <div class="setting"><h3>近況比重：<span id="rwVal">${Math.round(s.recent_weight * 100)}%</span></h3><p>0% 只看整季平均，100% 只看近 14 天。</p>
@@ -359,6 +360,7 @@ async function saveSettings() {
     recent_weight: Number($("rw").value) / 100,
     protect_pct: Number($("pp").value),
     move_limit: q('input[name=ml]:checked')[0]?.value === "limit" ? Number($("mlN").value) : null,
+    stream_slots: Number($("ssN").value) || 3,
     core_keys: q('input[name=core]:checked').map((e) => e.value),
   };
   try {

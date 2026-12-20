@@ -256,6 +256,8 @@ def save_settings(request: Request, league_key: str, body: dict = Body(...)):
     if "move_limit" in body:
         v = body["move_limit"]
         cur["move_limit"] = None if v in (None, "", 0, "0") else max(1, min(30, int(v)))
+    if "stream_slots" in body:
+        cur["stream_slots"] = max(1, min(8, int(body["stream_slots"] or 3)))
     if "stream_day" in body:
         v = body["stream_day"]
         cur["stream_day"] = v if (isinstance(v, str) and len(v) == 10) else None
