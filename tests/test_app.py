@@ -35,10 +35,10 @@ def test_demo_flow(tmp_path, monkeypatch):
     # 沒有換人限制 → 每天一位 streamer，每一步都在不同天
     st = r2["streaming"]
     assert st["daily"] is True and st["move_limit"] is None
-    days = [x["day"] for x in st["steps"]]
-    assert len(days) == len(set(days))
-    if len(st["steps"]) > 1:      # 之後每天換掉的是前一天撿來的人
-        assert st["steps"][1]["drop"]["name"] == st["steps"][0]["add"]["name"]
+    seen_adds = set()
+    for x in st["steps"]:         # 丟的人只會是 streaming 位置的球員，或之前撿來的人
+        assert x["drop"]["name"] in set(st["slots"]) | seen_adds
+        seen_adds.add(x["add"]["name"])
     # 有換人限制 → 最多 2 步，依日期排序
     c.post(f"/api/settings/{key}", json={"move_limit": 2})
     st3 = c.get(f"/api/league/{key}?refresh=1").json()["streaming"]

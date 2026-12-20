@@ -19,9 +19,9 @@ from app.categories import CATEGORIES
 from app.models import Player
 
 FAR = date(2100, 1, 1)
-CAND_TOP = 14
-CAND_PER_CAT = 2
-SEARCH_SIMS = 800
+CAND_TOP = 12
+CAND_PER_CAT = 1
+SEARCH_SIMS = 600
 
 
 @dataclass
@@ -57,26 +57,26 @@ def make_plan(ctx: StreamContext, model: GScoreModel) -> dict:
     def plays(p: Player, d: date) -> bool:
         return p.team in games.get(d, set()) and not is_out_on(p, d, ctx.today_us)
 
-    def stints_of(moves: list[Move], fill_from: date | None = None, fill_exclude: set[str] = frozenset()):
+    def stints_of(moves: list[Move], fill_from: date | None = None):
         st = {p.key: _Stint(p, date.min, FAR) for p in ctx.my_players}
         for mv in moves:
             if mv.drop.key in st:
                 st[mv.drop.key].end = mv.day
             st[mv.add.key] = _Stint(mv.add, mv.day, FAR)
         out = list(st.values())
-        if fill_from is not None and moves:
-            # 每日模式：最後撿來的人只打 fill_from 前一天，之後每天換成當天最好的自由球員
-            last = moves[-1].add.key
-            for s in out:
-                if s.player.key == last:
-                    s.end = fill_from
-            used = {s.player.key for s in out} | set(fill_exclude)
+        if fill_from is not None:
+            # 每日模式：撿來的人只打到 fill_from 前一天，之後每天那幾格換成當天最好的自由球員
+            added = {mv.add.key for mv in moves}
+            streamers = [s for s in out if s.player.key in added and s.end == FAR]
+            for s in streamers:
+                s.end = fill_from
+            used = {s.player.key for s in out}
             for d in days:
-                if d < fill_from:
+                if d < fill_from or not streamers:
                     continue
-                pool = [p for p in fa_ok if p.key not in used and plays(p, d)]
-                best = max(pool, key=lambda p: values.get(p.key, 0), default=None)
-                if best is not None:
+                pool = sorted((p for p in fa_ok if p.key not in used and plays(p, d)),
+                              key=lambda p: values.get(p.key, 0), reverse=True)[:len(streamers)]
+                for best in pool:
                     k = f"{best.key}@{d.isoformat()}"
                     values[k] = values.get(best.key, 0.0)
                     out.append(_Stint(replace(best, key=k), d, d + timedelta(days=1)))
@@ -116,34 +116,34 @@ def make_plan(ctx: StreamContext, model: GScoreModel) -> dict:
     daily = ctx.move_limit is None
 
     if daily:
-        holder: Player | None = None
         used = {p.key for p in ctx.my_players}
         for d in days:
-            pool = [p for p in fa_ok if p.key not in used and plays(p, d)]
-            drops = [holder] if holder else slots
             nxt = d + timedelta(days=1)
-            options = []
-            if holder is not None:      # 不換：昨天撿的人今天繼續打
-                out, _ = run(stints_of(moves, fill_from=nxt), search_sim)
-                options.append((score(out), None, None))
-            for add in candidates(pool):
-                for drop in drops:
-                    out, _ = run(stints_of(moves + [Move(d, add, drop)], fill_from=nxt), search_sim)
-                    options.append((score(out), add, drop))
-            options.sort(key=lambda o: o[0], reverse=True)
-            if not options or options[0][1] is None:
-                continue
-            _, add, drop = options[0]
-            alts = []
-            for _, a, _dr in options[1:]:
-                if a is not None and a.key != add.key and a.key not in {x.key for x in alts}:
-                    alts.append(a)
-                if len(alts) >= 2:
+            for _ in range(len(slots)):          # 一天可以換好幾格（最多 streaming 位置數）
+                stints_now = {s.player.key: s for s in stints_of(moves)}
+                active = lambda k: k in stints_now and stints_now[k].end == FAR
+                drops = [mv.add for mv in moves if active(mv.add.key) and stints_now[mv.add.key].start < d]
+                drops += [p for p in slots if active(p.key)]
+                keep = score(run(stints_of(moves, fill_from=nxt), search_sim)[0])
+                pool = [p for p in fa_ok if p.key not in used and plays(p, d)]
+                options = []
+                for add in candidates(pool):
+                    for drop in drops:
+                        out, _ = run(stints_of(moves + [Move(d, add, drop)], fill_from=nxt), search_sim)
+                        options.append((score(out), add, drop))
+                options.sort(key=lambda o: o[0], reverse=True)
+                if not options or options[0][0] <= keep + 0.002:
                     break
-            moves.append(Move(d, add, drop))
-            used.add(add.key)
-            holder = add
-            steps.append({"move": moves[-1], "alts": alts})
+                _, add, drop = options[0]
+                alts = []
+                for _, a, _dr in options[1:]:
+                    if a.key != add.key and a.key not in {x.key for x in alts}:
+                        alts.append(a)
+                    if len(alts) >= 2:
+                        break
+                moves.append(Move(d, add, drop))
+                used.add(add.key)
+                steps.append({"move": moves[-1], "alts": alts})
     else:
         used = {p.key for p in ctx.my_players}
         cur_score = score(run(stints_of([]), search_sim)[0])

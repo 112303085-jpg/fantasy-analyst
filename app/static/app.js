@@ -299,7 +299,7 @@ function renderStreaming() {
       <td class="l"><span class="add">${esc(x.add.name)}</span>${statusBadge(x.add.status)}
         <div class="meta">${esc(x.add.team_tw)} · ${esc((x.add.positions || []).join("/"))} · ${x.add.minutes} 分鐘${x.add.own != null ? ` · 持有 ${Math.round(x.add.own)}%` : ""}${s.daily ? "" : ` · 這週 ${x.add_games.length} 場`}</div>${injury(x.add.notes)}</td>
       <td class="l"><span class="drop">${esc(x.drop.name)}</span></td>
-      <td class="l">${x.strengths.map((c) => `<span class="chip">${catName[c] || c}</span>`).join(" ")}</td>
+      <td class="l">${x.strengths.map((c) => `<span class="chip">${c === "TO" ? "少失誤" : catName[c] || c}</span>`).join(" ")}</td>
       ${s.daily ? `<td class="l meta">${x.alts.map((a) => esc(a.name)).join("、") || "–"}</td>`
         : `<td>${pctStr(x.before.p_win)} → <b>${pctStr(x.after.p_win)}</b></td>`}
     </tr>`).join("");
