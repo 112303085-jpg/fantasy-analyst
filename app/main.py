@@ -253,6 +253,8 @@ def save_settings(request: Request, league_key: str, body: dict = Body(...)):
         cur["punts"] = [c for c in body["punts"] if c in CATEGORIES][:8]
     if "recent_weight" in body:
         cur["recent_weight"] = min(1.0, max(0.0, float(body["recent_weight"])))
+    if "protect_pct" in body:
+        cur["protect_pct"] = max(0, min(100, int(body["protect_pct"])))
     if "core_keys" in body:
         cur["core_keys"] = [str(k) for k in body["core_keys"]][:20]
     store.save_settings(sess["guid"], league_key, cur)

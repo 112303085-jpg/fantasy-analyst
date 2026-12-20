@@ -36,6 +36,7 @@ class StreamContext:
     scoring_type: str = "each"
     punts: frozenset[str] = frozenset()
     core_keys: frozenset[str] = frozenset()
+    protect_keys: frozenset[str] = frozenset()   # 自動保護（百分位數高）的球員
     add_effective: str = "same"     # "same" 當天生效、"next" 隔天生效
 
 
@@ -84,7 +85,8 @@ def evaluate(ctx: StreamContext, model: GScoreModel, sim: Simulator | None = Non
         for p in ranked[:SPECIALISTS_PER_CAT]:
             chosen.setdefault(p.key, p)
 
-    droppable = [p for p in ctx.my_players if p.key not in ctx.core_keys and p.selected_position not in {"IL", "IL+"}]
+    droppable = [p for p in ctx.my_players if p.key not in ctx.core_keys and p.key not in ctx.protect_keys
+                 and p.selected_position not in {"IL", "IL+"}]
 
     moves = []
     for add in chosen.values():
@@ -103,6 +105,7 @@ def evaluate(ctx: StreamContext, model: GScoreModel, sim: Simulator | None = Non
                 "rank": summarize(out, ctx.scoring_type, rank_cats),
                 "true": summarize(out, ctx.scoring_type),
                 "add_games": games_from(add, eff),
+                "drop_games": games_from(drop, eff),
             })
 
     moves.sort(key=lambda m: m["rank"]["objective"], reverse=True)

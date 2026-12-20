@@ -30,6 +30,7 @@ DEFAULT_SETTINGS = {
     "punts": [],
     "recent_weight": 0.7,
     "core_keys": [],
+    "protect_pct": 80,           # 百分位數到這個以上的球員不會被建議丟掉（0 = 不保護）
 }
 
 
@@ -223,6 +224,9 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
         week_start=m.week_start, week_end=m.week_end, today_us=today, now=now,
         current_me=m.current.get(m.my_team_key, {}), current_opp=m.current.get(m.opp_team_key, {}),
         scoring_type=scoring, punts=punts, core_keys=frozenset(cfg["core_keys"]),
+        protect_keys=frozenset(p.key for p in mine.players if p.proj and cfg.get("protect_pct")
+                               and model.total_percentile(model.scores(p.proj, punts)["total"], punts)
+                               >= cfg["protect_pct"]),
         add_effective=cfg["add_effective"])
     res = evaluate(ctx, model, Simulator())
     base = res["base"]
@@ -267,6 +271,7 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
             "add": _player_row(mv["add"], model, punts),
             "drop": _player_row(mv["drop"], model, punts),
             "add_games": labels(mv["add"].team, mv["add_games"]),
+            "drop_games": labels(mv["drop"].team, mv["drop_games"]),
             "before": _objective_view(base["rank"], scoring), "after": _objective_view(mv["rank"], scoring),
             "after_true": _objective_view(mv["true"], scoring),
             "delta": round(mv["rank"]["objective"] - base["rank"]["objective"], 4),
@@ -288,6 +293,7 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
     return {
         "matchup": matchup,
         "streaming": {"moves": moves, "effective_date": res["effective_date"].isoformat(),
+                      "protected": [p.name for p in mine.players if p.key in ctx.protect_keys],
                       "no_free_agents": not league.free_agents,
                       "add_effective": cfg["add_effective"], "base": _objective_view(base["rank"], scoring),
                       "candidates_considered": len({mv["add"].key for mv in res["moves"]})},
