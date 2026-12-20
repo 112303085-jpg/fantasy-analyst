@@ -23,7 +23,8 @@ class Settings:
     @property
     def redirect_uri(self) -> str:
         if self.local_mode:
-            return "oob"
+            # 要跟 Yahoo app 設定的 Redirect URI 一模一樣；沒設定就用 oob（Yahoo 直接顯示授權碼）
+            return os.environ.get("YAHOO_REDIRECT_URI", "oob")
         return f"{self.base_url}/auth/callback"
 
     @property

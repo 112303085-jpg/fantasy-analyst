@@ -18,7 +18,7 @@
 2. 第一次會抓整季的 NBA 逐場資料（約 3～5 分鐘），存在 Google Drive 的 `fantasy-analyst` 資料夾。
 3. 最後一格會出現「打開 Fantasy Analyst」的連結。
 4. **還沒連結 Yahoo**：到「貼上名單」分頁，把 Yahoo 隊伍頁全選、複製、貼上，按「分析」。
-5. **Yahoo 審核通過後**：在 Colab 左側「鑰匙」圖示新增 `YAHOO_CLIENT_ID`、`YAHOO_CLIENT_SECRET`（並開啟筆記本存取權），重新執行，按網站右上角「連結 Yahoo」，貼上 Yahoo 給的授權碼一次就好。Yahoo app 的 Redirect URI 要填 `oob`。
+5. **Yahoo 審核通過後**：在 Colab 左側「鑰匙」圖示新增 `YAHOO_CLIENT_ID`、`YAHOO_CLIENT_SECRET`（並開啟筆記本存取權），重新執行，按網站右上角「連結 Yahoo」，貼上 Yahoo 給的授權碼一次就好。Redirect URI 預設用 `https://localhost:8000/auth/callback`（跟 Yahoo app 設定一致即可，要改就在 Secrets 加 `YAHOO_REDIRECT_URI`）；同意之後跳到打不開的 localhost 網頁時，把整串網址貼回網站即可。
 
 ## 本機執行
 

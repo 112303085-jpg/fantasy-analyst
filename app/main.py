@@ -137,8 +137,9 @@ def login():
         return HTMLResponse(LOGIN_PAGE.format(body=f"""
 <p class='sub'>1. 按下面的按鈕，在新分頁登入 Yahoo 並按「同意」。</p>
 <p><a class='btn primary' href='{url}' target='_blank' rel='noopener'>前往 Yahoo 授權</a></p>
-<p class='sub'>2. Yahoo 會顯示一組授權碼，複製後貼在下面。</p>
-<form method='post' action='/auth/code'><input name='code' required placeholder='貼上授權碼'
+<p class='sub'>2. 按「同意」之後，Yahoo 會顯示一組授權碼；或是跳到一個打不開的 localhost 網頁，
+這時把<b>網址列整串網址</b>複製下來（裡面有 code=…）。貼在下面就好，兩種都可以。</p>
+<form method='post' action='/auth/code'><input name='code' required placeholder='貼上授權碼或整串網址'
  style='width:100%;padding:8px;border:1px solid var(--line);border-radius:8px'>
 <p><button class='btn primary' type='submit'>完成登入</button> <a class='btn ghost' href='/'>取消</a></p></form>"""))
     if not settings.yahoo_ready:
@@ -168,6 +169,9 @@ async def auth_code(request: Request):
     """個人模式：用 Yahoo 顯示的授權碼換 token，存進檔案。"""
     form = await request.form()
     code = str(form.get("code", "")).strip()
+    if "code=" in code:      # 貼的是整串網址：從網址裡取出 code
+        from urllib.parse import parse_qs, urlparse
+        code = (parse_qs(urlparse(code).query).get("code") or [""])[0]
     if not code:
         raise HTTPException(400, "請貼上授權碼")
     try:
