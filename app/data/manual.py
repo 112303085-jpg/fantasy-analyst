@@ -20,8 +20,10 @@ DEFAULT_SLOTS = "PG,SG,G,SF,PF,F,C,C,Util,Util,BN,BN,BN,IL,IL"
 DEFAULT_INPUT = {
     "my_name": "我的隊伍", "opp_name": "對手", "my_text": "", "opp_text": "", "fa_text": "",
     "scoring_type": "each", "num_teams": 10, "roster_slots": DEFAULT_SLOTS, "week_start": "",
+    "league_url": "",
 }
-_STATUS_RE = re.compile(r"\b(INJ|GTD|DTD|O|SUSP|NA)\b")
+_STATUS_RE = re.compile(r"\b(INJ|GTD|DTD|O|Q|SUSP|NA)\b")
+_STATUS_MAP = {"Q": "GTD"}     # Yahoo 的 Q（Questionable）當作每日觀察
 # Yahoo 網頁複製下來時，名字後面會直接黏著這些字（例如「Shai Gilgeous-AlexanderNew Player Note」）
 _NOISE_RE = re.compile(r"(No new player Notes?|New Player Notes?|Player Notes?|Video Forecast|Breaking News|"
                        r"Injury Update|Free Agent)", re.I)
@@ -73,7 +75,7 @@ class PlayerIndex:
             # 球隊縮寫常在下一行（「OKC - PG」）
             teams = {normalize_team(t) for t in re.findall(r"\b[A-Za-z]{2,4}\b", context)}
             status_m = _STATUS_RE.search(context)
-            status = status_m.group(1) if status_m else ""
+            status = _STATUS_MAP.get(status_m.group(1), status_m.group(1)) if status_m else ""
             hits: list[tuple[int, str]] = []
             for table in (self.full, self.short):
                 for name, pids in table.items():
@@ -133,12 +135,8 @@ class ManualSource:
         mine = self.index.extract(self.inp["my_text"])
         opp = self.index.extract(self.inp["opp_text"])
         taken = {p for p, _ in mine} | {p for p, _ in opp}
-        if self.inp["fa_text"].strip():
-            fa_ids = [(p, s) for p, s in self.index.extract(self.inp["fa_text"]) if p not in taken]
-        else:
-            recent = self.today - timedelta(days=21)
-            active = {r["nba_id"] for r in self.logs if r.get("played") and r["us_date"] >= recent}
-            fa_ids = [(p, "") for p in self.index.latest if p in active and p not in taken]
+        # 只推薦真的在自由市場的人：沒有貼自由球員頁就不推薦（避免推薦已經被其他隊選走的球員）
+        fa_ids = [(p, s) for p, s in self.index.extract(self.inp["fa_text"]) if p not in taken]
 
         ws, we = week_of(self.today, self.inp.get("week_start", ""))
         my_team = Team(team_key="manual.t.1", name=self.inp["my_name"] or "我的隊伍", is_mine=True,
@@ -156,5 +154,6 @@ class ManualSource:
                                   categories=["FG%", "FT%", "3PTM", "PTS", "REB", "AST", "ST", "BLK", "TO"],
                                   current_week=0)
         data = LeagueData(settings=settings, teams=[my_team, opp_team], matchup=matchup,
-                          free_agents=[self._player(p, s) for p, s in fa_ids], past_weeks=[])
+                          free_agents=[self._player(p, s) for p, s in fa_ids], past_weeks=[],
+                          notes={"fa_missing": not fa_ids})
         return data, {}

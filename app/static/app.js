@@ -140,10 +140,12 @@ function renderManual() {
   const inp = (id, val, ph, w) => `<input id="${id}" value="${esc(val)}" placeholder="${esc(ph)}" style="width:${w};padding:7px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)">`;
   $("tab-manual").innerHTML = `<div class="card"><h2>貼上名單（不用 Yahoo）</h2>
     <p class="sub">在 Yahoo 網頁上打開隊伍頁，全選（Ctrl+A／⌘A）、複製，貼到下面；系統會自動找出 NBA 球員。數據都是 NBA 真實逐場紀錄。</p>
+    <div class="setting"><h3>Yahoo 聯盟網址（選填）</h3><p>貼上你在 Yahoo 的隊伍頁網址（例如 https://basketball.fantasysports.yahoo.com/nba/55244/6），下面會出現直接打開各頁的按鈕。</p>
+      ${inp("m_league_url", m.league_url || "", "https://basketball.fantasysports.yahoo.com/nba/…/…", "100%")}<div class="opts" id="yahooLinks" style="margin-top:8px"></div></div>
     <div class="setting"><h3>隊名</h3><div class="opts">${inp("m_my_name", m.my_name, "我的隊伍", "180px")}${inp("m_opp_name", m.opp_name, "對手", "180px")}</div></div>
     ${ta("m_my_text", "我的名單", "貼上你的隊伍頁。", m.my_text || "")}
     ${ta("m_opp_text", "對手名單", "貼上本週對手的隊伍頁。", m.opp_text || "")}
-    ${ta("m_fa_text", "自由球員（選填）", "貼上 Yahoo 的自由球員頁會更準；留空的話，會把兩隊以外、最近有上場的球員都當成自由球員。", m.fa_text || "")}
+    ${ta("m_fa_text", "自由球員（要有這份才會推薦）", "貼上 Yahoo 的自由球員頁；一頁 25 人，可以翻頁後接著往下貼。Streaming 推薦和「可能受惠」只會從這份名單裡挑。", m.fa_text || "")}
     <div class="setting"><h3>聯盟設定</h3>
       <div class="opts"><label><input type="radio" name="m_scoring" value="each" ${m.scoring_type !== "most" ? "checked" : ""}>每類各算勝負</label>
       <label><input type="radio" name="m_scoring" value="most" ${m.scoring_type === "most" ? "checked" : ""}>贏多數類別才算贏</label>
@@ -153,12 +155,23 @@ function renderManual() {
     <p class="sub">本週目前比數是用逐場紀錄估算的（名單上每個人這週打過的比賽都算進去），可能跟 Yahoo 上顯示的略有差距。</p>
     <div class="setting"><button class="btn primary" id="saveManual">分析</button></div></div>`;
   $("saveManual").onclick = saveManual;
+  const links = () => {
+    const m2 = ($("m_league_url").value || "").match(/fantasysports\.yahoo\.com\/nba\/(\d+)\/(\d+)/);
+    const box = $("yahooLinks");
+    if (!m2) { box.innerHTML = ""; return; }
+    const base = `https://basketball.fantasysports.yahoo.com/nba/${m2[1]}`;
+    const a = (href, t) => `<a class="btn" href="${href}" target="_blank" rel="noopener">${t}</a>`;
+    box.innerHTML = a(`${base}/${m2[2]}`, "打開我的隊伍頁") + a(`${base}/matchup?mid1=${m2[2]}`, "打開本週對戰（點對手隊名）")
+      + a(`${base}/players?status=FA&pos=P&cut_type=33&stat1=S_L14&myteam=0&sort=AR&sdir=1`, "打開自由球員（近 14 天排序）");
+  };
+  $("m_league_url").oninput = links;
+  links();
 }
 
 async function saveManual() {
   const v = (id) => $(id).value;
   const body = {
-    my_name: v("m_my_name"), opp_name: v("m_opp_name"), my_text: v("m_my_text"), opp_text: v("m_opp_text"),
+    league_url: v("m_league_url"), my_name: v("m_my_name"), opp_name: v("m_opp_name"), my_text: v("m_my_text"), opp_text: v("m_opp_text"),
     fa_text: v("m_fa_text"), num_teams: Number(v("m_num_teams")) || 10, week_start: v("m_week_start").trim(),
     roster_slots: v("m_slots"), scoring_type: document.querySelector("input[name=m_scoring]:checked")?.value || "each",
   };
@@ -171,7 +184,7 @@ async function saveManual() {
     showError(n("my_text") ? "" : "我的名單裡找不到 NBA 球員，請確認貼上的是 Yahoo 隊伍頁的文字。");
     $("yahooBanner").hidden = false;
     $("yahooBanner").textContent = `找到我的球員 ${n("my_text")} 位、對手 ${n("opp_text")} 位` +
-      (body.fa_text.trim() ? `、自由球員 ${n("fa_text")} 位` : "") + "。";
+      `、自由球員 ${n("fa_text")} 位` + (n("fa_text") ? "。" : "（沒有自由球員名單，所以不會有 streaming 推薦）。");
   } catch (e) { showError(e.message); }
 }
 
@@ -235,25 +248,36 @@ function renderStreaming() {
   const d = state.data, s = d.streaming;
   if (!s) { $("tab-streaming").innerHTML = `<div class="card empty">目前沒有進行中的對戰，無法計算 streaming 推薦。</div>`; return; }
   const P = punts();
-  const chip = (h, hurt) => `<span class="chip ${h.punted ? "muted" : hurt ? "hurt" : ""}">${h.cat} ${pctStr(h.before)}→${pctStr(h.after)}${h.punted ? "（已 punt）" : ""}</span>`;
-  const moves = s.moves.length ? s.moves.map((mv, i) => `<div class="move">
-      <div class="move-head"><div class="who">${i + 1}. 撿 <span class="add">${esc(mv.add.name)}</span>${statusBadge(mv.add.status)}
-        <span class="meta">（${esc(mv.add.team_tw)} · ${esc((mv.add.positions || []).join("/"))} · ${mv.add.minutes} 分鐘）</span>
-        、丟 <span class="drop">${esc(mv.drop.name)}</span></div>
+  if (s.no_free_agents) {
+    $("tab-streaming").innerHTML = `<div class="card empty">還沒有自由球員名單：請到「貼上名單」分頁，貼上 Yahoo 的自由球員頁（Players → 篩選 Free Agents），系統只會從那份名單裡推薦。</div>`;
+    return;
+  }
+  const catName = { "FG%": "FG%", "FT%": "FT%", "3PTM": "三分", PTS: "得分", REB: "籃板", AST: "助攻", ST: "抄截", BLK: "阻攻", TO: "失誤" };
+  const chip = (h, hurt) => `<span class="chip ${h.punted ? "muted" : hurt ? "hurt" : ""}">${catName[h.cat] || h.cat} ${pctStr(h.before)} → ${pctStr(h.after)}</span>`;
+  const reason = (notes) => (notes || []).filter((n) => n.delta >= 2).slice(0, 2).map((n) => n.type === "return"
+    ? `${esc(n.player)} 復出，上場時間少 ${Math.abs(n.delta)} 分鐘`
+    : `${esc(n.player)} 缺陣，預估多打 ${n.delta} 分鐘`).join("；");
+  const moves = s.moves.length ? s.moves.map((mv, i) => {
+    const helped = mv.helped.filter((h) => !h.punted).slice(0, 3), hurt = mv.hurt.filter((h) => !h.punted).slice(0, 2);
+    const why = reason(mv.add.notes);
+    const alt = (mv.alt_drops || []).length ? `<div class="meta">也可以改丟：${mv.alt_drops.map((a) => `${esc(a.name)}（${objText(a.after)}）`).join("、")}</div>` : "";
+    return `<div class="move">
+      <div class="move-head"><div class="who">${i + 1}. 撿 <span class="add">${esc(mv.add.name)}</span>${statusBadge(mv.add.status)}　丟 <span class="drop">${esc(mv.drop.name)}</span></div>
         <div class="delta">${objDelta(mv.before, mv.after)}</div></div>
-      <div class="meta">${objText(mv.before)} → ${objText(mv.after)}（不含 punt 類別）· 本週還有 ${mv.add_games.length} 場：${mv.add_games.join("、")}</div>
-      <div class="chips">${mv.helped.map((h) => chip(h, false)).join("")}${mv.hurt.map((h) => chip(h, true)).join("")}</div>
-      ${notesHtml(mv.add.notes)}</div>`).join("")
-    : `<p class="empty">目前沒有比現在名單更好的換人。</p>`;
+      <div class="meta">${esc(mv.add.team_tw)} · ${esc((mv.add.positions || []).join("/"))} · 預估 ${mv.add.minutes} 分鐘 · 這週還有 <b>${mv.add_games.length} 場</b>（${mv.add_games.join("、")}）</div>
+      <div class="chips">${helped.map((h) => chip(h, false)).join("")}${hurt.map((h) => chip(h, true)).join("")}</div>
+      ${why ? `<div class="note">${why}</div>` : ""}${alt}</div>`;
+  }).join("") : `<p class="empty">自由球員裡沒有比現在名單更好的人，這週不用換。</p>`;
   const q = d.questionable || [];
-  const qHtml = q.length ? `<div class="card"><h2>可能受惠（尚未確定）</h2><p class="sub">這些自由球員的隊友正在每日觀察；如果隊友不打，他們的上場時間可能變多。</p>
-      <div class="table-wrap"><table><thead><tr><th class="l">球員</th><th>現在</th><th>隊友不打時</th><th class="l">原因</th></tr></thead><tbody>
-      ${q.map((r) => `<tr><td class="l">${esc(r.name)}<div class="meta">${esc(r.team_tw)}</div></td><td>${r.minutes_now} 分</td><td>${r.minutes_if_out} 分</td>
-        <td class="l">${r.notes.map((n) => esc(n.player) + " 每日觀察").join("、")}</td></tr>`).join("")}</tbody></table></div></div>` : "";
+  const qHtml = q.length ? `<div class="card"><h2>可能受惠（尚未確定）</h2>
+      <p class="sub">下面這些主力正在每日觀察。如果他不打，同隊的這幾位自由球員上場時間會變多，可以先留意。</p>
+      ${q.map((g) => `<div class="move"><div class="who"><b>${esc(g.star)}</b>${g.team_tw ? `（${esc(g.team_tw)}）` : ""}<span class="badge warn">每日觀察</span></div>
+        <div class="chips">${g.beneficiaries.map((b) => `<span class="chip">${esc(b.name)}：${b.minutes_now} → ${(b.minutes_now + b.delta).toFixed(1)} 分鐘</span>`).join("")}</div></div>`).join("")}
+    </div>` : "";
   const eff = s.add_effective === "same" ? "撿人當天生效" : "撿人隔天生效";
   $("tab-streaming").innerHTML = `
     <div class="card"><h2>Streaming 推薦</h2>
-      <p class="sub">依整週勝率的提升排序（${eff}；目前 ${objText(s.base)}）。比較了 ${s.candidates_considered} 位自由球員和名單上可以丟的人；鎖定的核心球員不會被建議丟掉。${P.size ? `已 punt：${[...P].join("、")}。` : ""}</p>
+      <p class="sub">目前${objText(s.base)}。下面依「換完之後多贏幾類」排序，每位自由球員只列最好的丟人選擇（${eff}；鎖定的核心球員不會被建議丟掉${P.size ? `；已 punt：${[...P].join("、")}` : ""}）。</p>
       ${moves}</div>${qHtml}`;
 }
 

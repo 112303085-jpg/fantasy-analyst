@@ -87,6 +87,7 @@ class LeagueData:
     matchup: Matchup | None
     free_agents: list[Player]
     past_weeks: list[dict]            # [{"week": n, "teams": {team_key: {cat: value}}}]
+    notes: dict = field(default_factory=dict)   # 例如 {"fa_missing": True}
 
     def my_team(self) -> Team:
         return next(t for t in self.teams if t.is_mine)

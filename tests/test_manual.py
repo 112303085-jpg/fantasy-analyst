@@ -66,7 +66,11 @@ def test_manual_league_data():
     data, _ = src.league_data()
     assert data.my_team().players[0].name == "Nikola Jokić"
     assert data.matchup.current["manual.t.1"]["REB"] == 5
-    assert {p.name for p in data.free_agents} == {"Jalen Williams", "Jaylin Williams"}
+    assert data.free_agents == []          # 沒貼自由球員頁就不推薦
+    src2 = ManualSource({"my_text": "Nikola Jokić Den", "fa_text": "Jalen Williams OKC\nNikola Jokic DEN\nJaren Jackson Jr. Mem Q"},
+                        _logs(), [], date(2026, 12, 17))
+    d2, _ = src2.league_data()
+    assert [(p.name, p.status) for p in d2.free_agents] == [("Jalen Williams", ""), ("Jaren Jackson Jr.", "GTD")]
 
 
 def test_local_mode_api(tmp_path, monkeypatch):
@@ -92,6 +96,6 @@ def test_local_mode_api(tmp_path, monkeypatch):
     assert len(r["found"]["my_text"]) == 13 and len(r["found"]["opp_text"]) == 13
     res = c.get("/api/league/manual?refresh=1").json()
     assert res["league"]["manual"] and len(res["overview"]["players"]) == 13
-    assert "matchup" in res and res["streaming"]["moves"] is not None
+    assert "matchup" in res and res["streaming"]["no_free_agents"] is True and res["streaming"]["moves"] == []
     page = c.get("/auth/login").text
     assert "Client ID" in page or "授權碼" in page

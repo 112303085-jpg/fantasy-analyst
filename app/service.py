@@ -139,7 +139,8 @@ def analyze(league: LeagueData, shared: SharedData, user_settings: dict | None =
         "league": {"key": league.settings.league_key, "name": league.settings.name,
                    "scoring_type": scoring, "league_scoring_type": league.settings.scoring_type,
                    "num_teams": league.settings.num_teams, "week": league.settings.current_week,
-                   "manual": league.settings.league_key == "manual"},
+                   "manual": league.settings.league_key == "manual",
+                   "fa_missing": bool(league.notes.get("fa_missing"))},
         "settings": cfg,
         "generated_at": tw_time(now),
         "generated_at_iso": now.isoformat(),
@@ -151,7 +152,7 @@ def analyze(league: LeagueData, shared: SharedData, user_settings: dict | None =
     result["allplay"] = _allplay(league, scoring)
     if league.matchup:
         result.update(_matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, now))
-    result["questionable"] = _questionable(league, adj_q)
+    result["questionable"] = _questionable(league, adj_q, team_of, base_minutes, names)
     return result
 
 
@@ -253,11 +254,13 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
                                                      league.settings.roster_slots, vals, today).values())
 
     moves = []
-    seen_adds = defaultdict(int)
+    by_add: dict[str, list] = defaultdict(list)
+    for mv in res["moves"]:          # 已依勝率提升排序
+        by_add[mv["add"].key].append(mv)
     for mv in res["moves"]:
-        if seen_adds[mv["add"].key] >= 2:
+        if mv["add"].key not in by_add:
             continue
-        seen_adds[mv["add"].key] += 1
+        alts = by_add.pop(mv["add"].key)[1:3]     # 同一位自由球員，其他也不錯的丟人選擇
         d = describe_move(mv, base["probs"], punts)
         moves.append({
             "add": _player_row(mv["add"], model, punts),
@@ -266,9 +269,10 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
             "before": _objective_view(base["rank"], scoring), "after": _objective_view(mv["rank"], scoring),
             "after_true": _objective_view(mv["true"], scoring),
             "delta": round(mv["rank"]["objective"] - base["rank"]["objective"], 4),
+            "alt_drops": [{"name": a["drop"].name, "after": _objective_view(a["rank"], scoring)} for a in alts],
             **d,
         })
-        if len(moves) >= 10:
+        if len(moves) >= 8:
             break
 
     punt_rows = []
@@ -283,20 +287,35 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
     return {
         "matchup": matchup,
         "streaming": {"moves": moves, "effective_date": res["effective_date"].isoformat(),
+                      "no_free_agents": not league.free_agents,
                       "add_effective": cfg["add_effective"], "base": _objective_view(base["rank"], scoring),
                       "candidates_considered": len({mv["add"].key for mv in res["moves"]})},
         "weekly_punts": punt_rows,
     }
 
 
-def _questionable(league: LeagueData, adj_q: dict) -> list[dict]:
-    """主力還在每日觀察時，若他不打、可能受惠的自由球員（尚未確定）。"""
-    out = []
+def _questionable(league: LeagueData, adj_q: dict, team_of: dict, base_minutes: dict, names: dict) -> list[dict]:
+    """還在每日觀察的主力：如果他不打，哪些自由球員的上場時間會變多。一位主力一組。"""
+    groups: dict[str, dict] = {}
     for p in league.free_agents:
-        if p.nba_id in adj_q and p.proj:
-            a = adj_q[p.nba_id]
-            out.append({"name": p.name, "team_tw": team_name_tw(p.team), "positions": p.positions,
-                        "minutes_now": round(p.proj.minutes, 1),
-                        "minutes_if_out": round(a["minutes"], 1), "notes": a["notes"]})
-    out.sort(key=lambda r: r["minutes_if_out"] - r["minutes_now"], reverse=True)
-    return out[:10]
+        if not p.nba_id or p.nba_id not in adj_q or not p.proj:
+            continue
+        for n in adj_q[p.nba_id]["notes"]:
+            if n.get("type") != "injury" or n["delta"] < 2.5:
+                continue
+            g = groups.setdefault(n["player"], {"star": n["player"], "beneficiaries": []})
+            g["beneficiaries"].append({"name": p.name, "team_tw": team_name_tw(p.team),
+                                       "positions": [x for x in p.positions if x not in {"Util", "G", "F"}],
+                                       "minutes_now": round(p.proj.minutes, 1), "delta": n["delta"],
+                                       "samples": n.get("samples", 0)})
+    star_ids = {v: k for k, v in names.items()}
+    out = []
+    for g in groups.values():
+        sid = star_ids.get(g["star"])
+        g["team_tw"] = team_name_tw(team_of.get(sid, "")) if sid else ""
+        g["star_minutes"] = round(base_minutes.get(sid, 0.0), 1) if sid else None
+        g["beneficiaries"].sort(key=lambda b: b["delta"], reverse=True)
+        g["beneficiaries"] = g["beneficiaries"][:3]
+        out.append(g)
+    out.sort(key=lambda g: g["beneficiaries"][0]["delta"], reverse=True)
+    return out[:8]

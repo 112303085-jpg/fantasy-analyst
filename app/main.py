@@ -333,7 +333,7 @@ def save_manual(request: Request, body: dict = Body(...)):
     sess = _require(request)
     cur = store.get_settings(sess["guid"], MANUAL_KEY)
     manual = {**DEFAULT_INPUT, **cur.get("manual", {})}
-    for k in ("my_name", "opp_name", "my_text", "opp_text", "fa_text", "roster_slots", "week_start"):
+    for k in ("my_name", "opp_name", "my_text", "opp_text", "fa_text", "roster_slots", "week_start", "league_url"):
         if k in body:
             manual[k] = str(body[k])[:20000]
     if body.get("scoring_type") in ("each", "most"):
