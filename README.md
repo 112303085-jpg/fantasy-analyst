@@ -53,8 +53,8 @@ python -m pytest        # 跑測試
 | 資料 | 來源 |
 | --- | --- |
 | 聯盟、名單、對手、自由球員、聯盟設定、傷病狀態 | Yahoo Fantasy API（OAuth 登入，唯讀權限 `fspt-r`） |
-| 賽程、每場 box score（逐場紀錄、上場時間） | NBA 官方 CDN 的公開 JSON（cdn.nba.com，不是常擋雲端的 stats.nba.com） |
-| 預計回歸日期、傷況說明 | ESPN NBA injuries 頁面 |
+| 賽程、每場 box score（逐場紀錄、上場時間） | ESPN 的公開 JSON API（預設；NBA 官方 CDN 會擋 Colab 等雲端主機，設定 `NBA_SOURCE=nba` 才會改用） |
+| 傷病狀態、預計回歸日期、傷況說明 | ESPN 的 injuries API |
 
 ## 演算法重點
 
