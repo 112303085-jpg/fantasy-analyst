@@ -86,12 +86,11 @@ function pctCell(p) {
   return `<span class="pct" style="background:hsla(${h},55%,45%,${(0.12 + a * 0.45).toFixed(2)})">${p}</span>`;
 }
 function objText(o) {
-  return o.scoring_type === "most" ? `整週勝率 ${pctStr(o.p_win)}` : `期望贏 ${o.expected_cats.toFixed(1)} 類`;
+  return `本週勝率 ${pctStr(o.p_win)}`;
 }
 function objDelta(before, after) {
-  if (after.scoring_type === "most") return `${after.p_win >= before.p_win ? "+" : ""}${Math.round((after.p_win - before.p_win) * 100)}%`;
-  const d = after.expected_cats - before.expected_cats;
-  return `${d >= 0 ? "+" : ""}${d.toFixed(2)} 類`;
+  const up = after.p_win >= before.p_win;
+  return `<span class="wp-l">本週勝率</span><span class="wp">${pctStr(before.p_win)} → <b class="${up ? "up" : "down"}">${pctStr(after.p_win)}</b></span>`;
 }
 function statusBadge(s) {
   if (!s) return "";
@@ -236,8 +235,8 @@ function renderMatchup() {
   $("tab-matchup").innerHTML = `
     <div class="card"><h2>${weekTitle}：${esc(m.my_team)} vs ${esc(m.opponent)}</h2>
       <p class="sub">${esc(m.week_range)} · 剩餘會算分的場次：我 ${m.games_left.mine} 場、對手 ${m.games_left.opp} 場</p>
-      <div class="kpis"><div class="kpi"><div class="v">${m.summary.expected_cats.toFixed(1)}</div><div class="l">期望贏的類別數（共 9 類）</div></div>
-        <div class="kpi"><div class="v">${pctStr(m.summary.p_win)}</div><div class="l">贏下這週的機率</div></div></div></div>
+      <div class="kpis"><div class="kpi"><div class="v">${pctStr(m.summary.p_win)}</div><div class="l">本週勝率</div></div>
+        <div class="kpi"><div class="v">${m.summary.expected_cats.toFixed(1)} / 9</div><div class="l">預估贏的類別數</div></div></div></div>
     <div class="card"><h2>目前比數與各類別勝率</h2><p class="sub">勝率由剩下的賽程、每日先發格子與球員預測模擬 2,000 次算出。</p>
       <div class="table-wrap"><table><thead><tr><th class="l">類別</th><th>我</th><th>對手</th><th>勝率</th><th></th><th class="l">狀態</th></tr></thead>
       <tbody>${rows}</tbody></table></div></div>
@@ -257,7 +256,8 @@ function renderStreaming() {
   const reason = (notes) => (notes || []).filter((n) => n.delta >= 2).slice(0, 2).map((n) => n.type === "return"
     ? `${esc(n.player)} 復出，上場時間少 ${Math.abs(n.delta)} 分鐘`
     : `${esc(n.player)} 缺陣，預估多打 ${n.delta} 分鐘`).join("；");
-  const moves = s.moves.length ? s.moves.map((mv, i) => {
+  const sorted = [...s.moves].sort((a, b) => b.after.p_win - a.after.p_win || b.after.objective - a.after.objective);
+  const moves = sorted.length ? sorted.map((mv, i) => {
     const helped = mv.helped.filter((h) => !h.punted).slice(0, 3), hurt = mv.hurt.filter((h) => !h.punted).slice(0, 2);
     const why = reason(mv.add.notes);
     const alt = (mv.alt_drops || []).length ? `<div class="meta">也可以改丟：${mv.alt_drops.map((a) => `${esc(a.name)}（${objText(a.after)}）`).join("、")}</div>` : "";
@@ -267,7 +267,7 @@ function renderStreaming() {
       <div class="meta">${esc(mv.add.team_tw)} · ${esc((mv.add.positions || []).join("/"))} · 預估 ${mv.add.minutes} 分鐘${mv.add.own != null ? ` · 持有率 ${Math.round(mv.add.own)}%` : ""}${mv.drop.own != null ? `；${esc(mv.drop.name)} 持有率 ${Math.round(mv.drop.own)}%` : ""}${s.daily
         ? (mv.drop_plays_target ? `；${esc(mv.drop.name)} 當天也有比賽` : `；${esc(mv.drop.name)} 當天沒有比賽`)
         : ""}</div>
-      <div class="chips">${helped.map((h) => chip(h, false)).join("")}${hurt.map((h) => chip(h, true)).join("")}</div>
+      <div class="chips">${helped.length ? `<span class="chip-l">加強</span>${helped.map((h) => chip(h, false)).join("")}` : ""}${hurt.length ? `<span class="chip-l">變弱</span>${hurt.map((h) => chip(h, true)).join("")}` : ""}</div>
       ${why ? `<div class="note">${why}</div>` : ""}${alt}</div>`;
   }).join("") : `<p class="empty">自由球員裡沒有比現在名單更好的人，這週不用換。</p>`;
   const q = d.questionable || [];
@@ -282,9 +282,9 @@ function renderStreaming() {
       ${s.daily ? `<p class="sub">沒有換人次數限制：每天 streaming。只看你選的那一天撿誰最好，之後幾天那個位置也會繼續換人，所以不比場數；只會丟名單裡最弱的 ${s.stream_slots || 3} 位。</p>
       <div class="opts daypick">${(s.days || []).map((x) => `<button class="btn ${x.date === s.target_day ? "primary" : ""}" data-day="${x.date}">${esc(x.label || x.date)}</button>`).join("")}</div>`
         : `<p class="sub">每週最多換 ${s.move_limit} 次：撿來的人會留到週末，所以看整週。</p>`}
-      ${s.daily && s.moves.length ? `<div class="note"><b>建議把 ${esc(s.moves[0].drop.name)} 的位置拿來每天 stream</b>：${objText(s.base)} → ${objText(s.moves[0].after)}。
+      ${s.daily && sorted.length ? `<div class="note"><b>建議把 ${esc(sorted[0].drop.name)} 的位置拿來每天 stream</b>：本週勝率 ${pctStr(s.base.p_win)} → ${pctStr(sorted[0].after.p_win)}。
         下面是 ${esc(s.target_label || "")} 撿誰最好（差距不大時，挑你看得順眼的就好）。</div>` : ""}
-      <p class="sub">目前${objText(s.base)}。下面依「換完之後多贏幾類」排序${s.daily ? `，只列 ${esc(s.target_label || "")} 有比賽的自由球員` : ""}，每位只列最好的丟人選擇（${eff}${P.size ? `；已 punt：${[...P].join("、")}` : ""}）。</p>
+      <p class="sub">目前${objText(s.base)}。下面依「換完之後的本週勝率」排序${s.daily ? `，只列 ${esc(s.target_label || "")} 有比賽的自由球員` : ""}，每位只列最好的丟人選擇（${eff}${P.size ? `；已 punt：${[...P].join("、")}` : ""}）。</p>
       ${(s.protected || []).length ? `<p class="sub">不會被建議丟掉的人（百分位數 ${s.protect_pct} 以上、ESPN 持有率 ${s.protect_own}% 以上，或你鎖定的核心球員）：${s.protected.map(esc).join("、")}。可以在「設定」調整。</p>` : ""}
       ${moves}</div>${qHtml}`;
   document.querySelectorAll("#tab-streaming [data-day]").forEach((b) => b.onclick = async () => {
