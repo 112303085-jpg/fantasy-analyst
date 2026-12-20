@@ -15,7 +15,9 @@ from app.models import Game
 
 SCHEDULE_URL = "https://cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json"
 BOXSCORE_URL = "https://cdn.nba.com/static/json/liveData/boxscore/boxscore_{game_id}.json"
-HEADERS = {"User-Agent": "Mozilla/5.0 (FantasyAnalyst)", "Referer": "https://www.nba.com/"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                         "Chrome/126.0 Safari/537.36",
+           "Referer": "https://www.nba.com/", "Origin": "https://www.nba.com", "Accept": "application/json"}
 
 
 def _parse_dt(s: str | None) -> datetime | None:
@@ -34,8 +36,8 @@ def parse_schedule(data: dict) -> list[Game]:
     for gd in data.get("leagueSchedule", {}).get("gameDates", []):
         for g in gd.get("games", []):
             gid = str(g.get("gameId", ""))
-            # 只收例行賽（00 2…）與季中錦標賽（00 6…）；季前賽 00 1… 不算
-            if not gid.startswith(("002", "006")):
+            # 只收例行賽（002…，季中錦標賽的分組賽也在內）；季前賽 001…、盃賽冠軍戰 006… 不算 fantasy
+            if not gid.startswith("002"):
                 continue
             est = _parse_dt(g.get("gameDateEst")) or _parse_dt(g.get("gameDateTimeEst"))
             utc = _parse_dt(g.get("gameDateTimeUTC")) or _parse_dt(g.get("gameDateUTC"))

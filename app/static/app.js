@@ -31,8 +31,14 @@ async function init() {
   state.me = await api("/api/me");
   if (!state.me.logged_in) return showLogin();
   $("loginView").hidden = true; $("appView").hidden = false; $("topActions").hidden = false;
-  const { leagues } = await api("/api/leagues");
+  const { leagues, yahoo_error } = await api("/api/leagues");
   state.leagues = leagues;
+  $("yahooBtn").hidden = !(state.me.local && !state.me.yahoo_connected);
+  $("logoutBtn").textContent = state.me.local ? (state.me.yahoo_connected ? "登出 Yahoo" : "") : "登出";
+  $("logoutBtn").hidden = state.me.local && !state.me.yahoo_connected;
+  const yb = $("yahooBanner");
+  if (yahoo_error) { yb.textContent = yahoo_error; yb.hidden = false; }
+  else if (state.me.local && !state.me.yahoo_connected) { yb.innerHTML = '還沒連結 Yahoo：先用「貼上名單」分析，或按右上角「連結 Yahoo」。'; yb.hidden = false; }
   const sel = $("leagueSelect");
   sel.innerHTML = leagues.map((l) => `<option value="${esc(l.league_key)}">${esc(l.name)}</option>`).join("");
   if (!leagues.length) { showError("這個 Yahoo 帳號目前沒有 NBA 聯盟。"); return; }
@@ -54,6 +60,7 @@ async function loadLeague(refresh) {
       api(`/api/settings/${encodeURIComponent(state.leagueKey)}`),
     ]);
     state.data = data; state.settings = settings;
+    if (data.league.manual) state.manual = await api("/api/manual");
     renderAll();
   } catch (e) { showError(e.message); }
   finally { state.busy = false; $("loading").hidden = true; }
@@ -111,7 +118,61 @@ function renderAll() {
     (d.data_updated_at ? `<span>球員資料更新：${esc(d.data_updated_at)}</span>` : "") +
     `<span>計分：${d.league.scoring_type === "most" ? "贏多數類別才算贏" : "每類各算勝負"}</span>`;
   $("staleBanner").hidden = !d.stale;
+  const manual = !!d.league.manual;
+  $("manualTabBtn").hidden = !manual;
+  if (manual && !d.overview.players.length && state.tab === "overview") selectTab("manual");
+  if (!manual && state.tab === "manual") selectTab("overview");
+  if (manual) renderManual(); else $("tab-manual").innerHTML = "";
   renderOverview(); renderMatchup(); renderStreaming(); renderAllplay(); renderSettings();
+}
+
+function selectTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === tab));
+  document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.id !== `tab-${tab}`; });
+}
+
+function renderManual() {
+  const m = state.manual || {};
+  const ta = (id, label, hint, val) => `<div class="setting"><h3>${label}</h3><p>${hint}</p>
+    <textarea id="${id}" rows="7" style="width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)">${esc(val)}</textarea>
+    <div class="meta" id="${id}_found"></div></div>`;
+  const inp = (id, val, ph, w) => `<input id="${id}" value="${esc(val)}" placeholder="${esc(ph)}" style="width:${w};padding:7px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)">`;
+  $("tab-manual").innerHTML = `<div class="card"><h2>貼上名單（不用 Yahoo）</h2>
+    <p class="sub">在 Yahoo 網頁上打開隊伍頁，全選（Ctrl+A／⌘A）、複製，貼到下面；系統會自動找出 NBA 球員。數據都是 NBA 真實逐場紀錄。</p>
+    <div class="setting"><h3>隊名</h3><div class="opts">${inp("m_my_name", m.my_name, "我的隊伍", "180px")}${inp("m_opp_name", m.opp_name, "對手", "180px")}</div></div>
+    ${ta("m_my_text", "我的名單", "貼上你的隊伍頁。", m.my_text || "")}
+    ${ta("m_opp_text", "對手名單", "貼上本週對手的隊伍頁。", m.opp_text || "")}
+    ${ta("m_fa_text", "自由球員（選填）", "貼上 Yahoo 的自由球員頁會更準；留空的話，會把兩隊以外、最近有上場的球員都當成自由球員。", m.fa_text || "")}
+    <div class="setting"><h3>聯盟設定</h3>
+      <div class="opts"><label><input type="radio" name="m_scoring" value="each" ${m.scoring_type !== "most" ? "checked" : ""}>每類各算勝負</label>
+      <label><input type="radio" name="m_scoring" value="most" ${m.scoring_type === "most" ? "checked" : ""}>贏多數類別才算贏</label>
+      <label>聯盟隊數 ${inp("m_num_teams", m.num_teams || 10, "10", "64px")}</label>
+      <label>本週開始（美東日期，留空 = 這週一）${inp("m_week_start", m.week_start || "", "2026-12-14", "130px")}</label></div>
+      <p style="margin-top:10px">每天的先發格子（Yahoo 聯盟設定裡的 Roster Positions，用逗號分隔）</p>${inp("m_slots", m.roster_slots, "PG,SG,G,SF,PF,F,C,C,Util,Util,BN,BN,BN,IL,IL", "100%")}</div>
+    <p class="sub">本週目前比數是用逐場紀錄估算的（名單上每個人這週打過的比賽都算進去），可能跟 Yahoo 上顯示的略有差距。</p>
+    <div class="setting"><button class="btn primary" id="saveManual">分析</button></div></div>`;
+  $("saveManual").onclick = saveManual;
+}
+
+async function saveManual() {
+  const v = (id) => $(id).value;
+  const body = {
+    my_name: v("m_my_name"), opp_name: v("m_opp_name"), my_text: v("m_my_text"), opp_text: v("m_opp_text"),
+    fa_text: v("m_fa_text"), num_teams: Number(v("m_num_teams")) || 10, week_start: v("m_week_start").trim(),
+    roster_slots: v("m_slots"), scoring_type: document.querySelector("input[name=m_scoring]:checked")?.value || "each",
+  };
+  try {
+    const r = await api("/api/manual", { method: "POST", body: JSON.stringify(body) });
+    state.manual = r.manual;
+    await loadLeague(true);
+    selectTab("overview");
+    const n = (k) => r.found[k].length;
+    showError(n("my_text") ? "" : "我的名單裡找不到 NBA 球員，請確認貼上的是 Yahoo 隊伍頁的文字。");
+    $("yahooBanner").hidden = false;
+    $("yahooBanner").textContent = `找到我的球員 ${n("my_text")} 位、對手 ${n("opp_text")} 位` +
+      (body.fa_text.trim() ? `、自由球員 ${n("fa_text")} 位` : "") + "。";
+  } catch (e) { showError(e.message); }
 }
 
 function renderOverview() {
@@ -127,10 +188,13 @@ function renderOverview() {
     const cls = P.has(c) ? "muted" : s.rank <= 3 ? "" : s.rank >= state.data.league.num_teams - 2 ? "hurt" : "muted";
     return `<span class="chip ${cls}">${c} 第 ${s.rank} 名</span>`;
   }).join("");
-  $("tab-overview").innerHTML = `
+  const manual = !!state.data.league.manual;
+  if (manual && !o.players.length) { $("tab-overview").innerHTML = `<div class="card empty">還沒有名單：請到「貼上名單」貼上你的隊伍。</div>`; return; }
+  const strengthCard = manual ? "" : `
     <div class="card"><h2>${esc(o.team_name)}：各類別隊伍強度</h2>
       <p class="sub">名單上每個人都算有上場，換算成每週產量後跟聯盟各隊比較（共 ${state.data.league.num_teams} 隊）。</p>
-      <div class="chips">${strength}</div></div>
+      <div class="chips">${strength}</div></div>`;
+  $("tab-overview").innerHTML = `${strengthCard}
     <div class="card"><h2>球員價值（百分位數）</h2>
       <p class="sub">以 G-score 計算，數字代表贏過百分之幾的可用球員；50 是平均。灰色是你設定 punt 的類別，不算進總分。</p>
       <div class="table-wrap"><table><thead><tr><th class="l">球員</th><th>分鐘</th>${head}<th>總分</th></tr></thead>
@@ -142,6 +206,7 @@ function renderOverview() {
 function renderMatchup() {
   const d = state.data, m = d.matchup;
   if (!m) { $("tab-matchup").innerHTML = `<div class="card empty">目前沒有進行中的對戰。</div>`; return; }
+  const weekTitle = d.league.manual ? "本週" : `第 ${m.week} 週`;
   const rows = CATS.map((c) => {
     const cur = m.current[c], p = m.probs[c], st = m.status[c];
     const cls = st === "穩贏" || st === "領先" ? "good" : st === "大概輸定" || st === "落後" ? "bad" : "warn";
@@ -156,7 +221,7 @@ function renderMatchup() {
       ${r.move ? `<div class="meta">做法：撿 ${esc(r.move.add)}（${esc(r.move.add_team_tw)}）、丟 ${esc(r.move.drop)}</div>` : ""}</div>`).join("")
     : `<p class="empty">這週不需要額外放棄類別：照一般的 streaming 推薦就是最好的做法。</p>`;
   $("tab-matchup").innerHTML = `
-    <div class="card"><h2>第 ${m.week} 週：${esc(m.my_team)} vs ${esc(m.opponent)}</h2>
+    <div class="card"><h2>${weekTitle}：${esc(m.my_team)} vs ${esc(m.opponent)}</h2>
       <p class="sub">${esc(m.week_range)} · 剩餘會算分的場次：我 ${m.games_left.mine} 場、對手 ${m.games_left.opp} 場</p>
       <div class="kpis"><div class="kpi"><div class="v">${m.summary.expected_cats.toFixed(1)}</div><div class="l">期望贏的類別數（共 9 類）</div></div>
         <div class="kpi"><div class="v">${pctStr(m.summary.p_win)}</div><div class="l">贏下這週的機率</div></div></div></div>
@@ -194,6 +259,7 @@ function renderStreaming() {
 
 function renderAllplay() {
   const a = state.data.allplay;
+  if (state.data.league.manual) { $("tab-allplay").innerHTML = `<div class="card empty">全聯盟對戰需要整個聯盟每週的成績，等 Yahoo 審核通過、連結 Yahoo 之後就能看。</div>`; return; }
   if (!a.weeks.length) { $("tab-allplay").innerHTML = `<div class="card empty">第一週還沒結束，還沒有可以比較的資料。</div>`; return; }
   const each = state.data.league.scoring_type === "each";
   const weeks = [...a.weeks].reverse().map((w) => `<tr><td class="l">第 ${w.week} 週</td><td>${w.w}-${w.l}-${w.t}</td>
@@ -216,7 +282,7 @@ function renderSettings() {
   const s = state.settings, d = state.data;
   const roster = d.overview.players;
   const radio = (name, val, cur, label) => `<label><input type="radio" name="${name}" value="${val}" ${cur === val ? "checked" : ""}>${label}</label>`;
-  const persistent = state.me.demo ? `<p class="sub">示範模式不能開啟持續登入。</p>` :
+  const persistent = state.me.demo || state.me.local ? `<p class="sub">${state.me.local ? "個人模式（Colab）沒有一直開著的主機，所以不能預先計算；每次打開時當場算。" : "示範模式不能開啟持續登入。"}</p>` :
     `<label><input type="checkbox" id="persistToggle" ${state.me.persistent ? "checked" : ""}> 開啟持續登入</label>`;
   $("tab-settings").innerHTML = `<div class="card">
     <div class="setting"><h3>計分方式</h3><p>預設跟著聯盟設定（目前偵測為：${d.league.league_scoring_type === "most" ? "贏多數類別才算贏" : "每類各算勝負"}）。</p>
@@ -259,13 +325,13 @@ async function saveSettings() {
 
 $("tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tab]");
-  if (!b) return;
-  state.tab = b.dataset.tab;
-  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
-  document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.id !== `tab-${state.tab}`; });
+  if (b) selectTab(b.dataset.tab);
 });
 $("leagueSelect").addEventListener("change", (e) => { state.leagueKey = e.target.value; store("fa_league", state.leagueKey); loadLeague(false); });
 $("refreshBtn").addEventListener("click", () => loadLeague(true));
-$("logoutBtn").addEventListener("click", async () => { await fetch("/auth/logout", { method: "POST" }); location.href = "/"; });
+$("logoutBtn").addEventListener("click", async () => {
+  if (state.me.local && !confirm("確定要登出 Yahoo？之後要重新取得授權碼。")) return;
+  await fetch("/auth/logout", { method: "POST" }); location.href = "/";
+});
 
 init().catch((e) => showError(e.message));

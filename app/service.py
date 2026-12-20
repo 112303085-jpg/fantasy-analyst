@@ -50,7 +50,9 @@ def tw_time(dt: datetime | None) -> str | None:
 
 
 def _pos_from_log(code: str) -> list[str]:
-    return {"G": ["PG", "SG"], "F": ["SF", "PF"], "C": ["C"], "W": ["SF"], "B": ["PF", "C"]}.get(code, ["SF"])
+    if code in {"PG", "SG", "SF", "PF", "C"}:
+        return [code]
+    return {"G": ["PG", "SG"], "F": ["SF", "PF"], "W": ["SF"], "B": ["PF", "C"]}.get(code, ["SF"])
 
 
 def analyze(league: LeagueData, shared: SharedData, user_settings: dict | None = None,
@@ -134,7 +136,8 @@ def analyze(league: LeagueData, shared: SharedData, user_settings: dict | None =
     result = {
         "league": {"key": league.settings.league_key, "name": league.settings.name,
                    "scoring_type": scoring, "league_scoring_type": league.settings.scoring_type,
-                   "num_teams": league.settings.num_teams, "week": league.settings.current_week},
+                   "num_teams": league.settings.num_teams, "week": league.settings.current_week,
+                   "manual": league.settings.league_key == "manual"},
         "settings": cfg,
         "generated_at": tw_time(now),
         "generated_at_iso": now.isoformat(),

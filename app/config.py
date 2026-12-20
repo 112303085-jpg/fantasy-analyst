@@ -12,9 +12,18 @@ class Settings:
     secret_key: str = os.environ.get("SECRET_KEY", "dev-only-change-me")
     database_url: str = os.environ.get("DATABASE_URL", "sqlite:///./fantasy_analyst.db")
     demo_mode: bool = os.environ.get("DEMO_MODE", "0") == "1"
+    # 個人模式（Colab／自己電腦）：只有一位使用者，授權存在檔案裡，用授權碼登入
+    local_mode: bool = os.environ.get("LOCAL_MODE", "0") == "1"
+    data_dir: str = os.environ.get("DATA_DIR", ".")
+
+    @property
+    def token_file(self) -> str:
+        return os.path.join(self.data_dir, "yahoo_token.json")
 
     @property
     def redirect_uri(self) -> str:
+        if self.local_mode:
+            return "oob"
         return f"{self.base_url}/auth/callback"
 
     @property

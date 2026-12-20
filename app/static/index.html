@@ -12,6 +12,7 @@
     <div class="brand">Fantasy <b>Analyst</b></div>
     <div class="top-actions" id="topActions" hidden>
       <select id="leagueSelect" aria-label="選擇聯盟"></select>
+      <a id="yahooBtn" class="btn" href="/auth/login" hidden>連結 Yahoo</a>
       <button id="refreshBtn" class="btn">重新計算</button>
       <button id="logoutBtn" class="btn ghost">登出</button>
     </div>
@@ -31,7 +32,9 @@
     <section id="appView" hidden>
       <div class="statusbar" id="statusbar"></div>
       <div class="banner" id="staleBanner" hidden>傷病資料已更新，建議重新計算。</div>
+      <div class="banner" id="yahooBanner" hidden></div>
       <nav class="tabs" id="tabs" role="tablist">
+        <button data-tab="manual" id="manualTabBtn" hidden>貼上名單</button>
         <button data-tab="overview" class="active">隊伍總覽</button>
         <button data-tab="matchup">本週對戰</button>
         <button data-tab="streaming">Streaming 推薦</button>
@@ -40,6 +43,7 @@
       </nav>
       <div id="loading" class="loading" hidden>計算中，約需幾秒…</div>
       <div id="error" class="error" hidden></div>
+      <section class="panel" id="tab-manual" hidden></section>
       <section class="panel" id="tab-overview"></section>
       <section class="panel" id="tab-matchup" hidden></section>
       <section class="panel" id="tab-streaming" hidden></section>

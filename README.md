@@ -10,6 +10,16 @@
 
 沒有 Yahoo 金鑰時也能用 **示範模式**（虛構的球員與聯盟）看到全部功能。
 
+## Colab 個人版（最快，只給自己用）
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/112303085-jpg/fantasy-analyst/blob/main/colab.ipynb)
+
+1. 點上面的按鈕打開筆記本，選單「執行階段 → 全部執行」。
+2. 第一次會抓整季的 NBA 逐場資料（約 3～5 分鐘），存在 Google Drive 的 `fantasy-analyst` 資料夾。
+3. 最後一格會出現「打開 Fantasy Analyst」的連結。
+4. **還沒連結 Yahoo**：到「貼上名單」分頁，把 Yahoo 隊伍頁全選、複製、貼上，按「分析」。
+5. **Yahoo 審核通過後**：在 Colab 左側「鑰匙」圖示新增 `YAHOO_CLIENT_ID`、`YAHOO_CLIENT_SECRET`（並開啟筆記本存取權），重新執行，按網站右上角「連結 Yahoo」，貼上 Yahoo 給的授權碼一次就好。Yahoo app 的 Redirect URI 要填 `oob`。
+
 ## 本機執行
 
 ```bash
