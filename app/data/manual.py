@@ -12,7 +12,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from app.data.names import normalize_name
-from app.data.teams import normalize_team
+from app.data.teams import TEAM_NAMES_TW, normalize_team
 from app.models import LeagueData, LeagueSettings, Matchup, Player, Team
 
 MANUAL_KEY = "manual"
@@ -58,12 +58,24 @@ class PlayerIndex:
         self.position = {pid: max(c, key=c.get) for pid, c in positions.items() if c}
 
     def positions_of(self, pid: str) -> list[str]:
+        # 優先用 Yahoo 頁面上寫的守備位置（例如「UTA - SF,PF」），沒有才用 box score 推測
+        ypos = self.yahoo_pos.get(pid)
+        if ypos:
+            out: list[str] = []
+            for x in ypos:
+                for slot in _POS.get(x, []):
+                    if slot not in out:
+                        out.append(slot)
+            if out:
+                return out
         return _POS.get(self.position.get(pid, ""), ["SF", "PF", "F", "Util"])
 
     def extract(self, text: str) -> list[tuple[str, str]]:
         """回傳 [(nba_id, Yahoo 狀態)]，依出現順序、不重複。"""
         found: list[tuple[str, str]] = []
         seen: set[str] = set()
+        if not hasattr(self, "yahoo_pos"):
+            self.yahoo_pos, self.yahoo_team = {}, {}
         lines = [_NOISE_RE.sub(" ", ln) for ln in (text or "").splitlines() if ln.strip()]
         for i, line in enumerate(lines):
             norm = f" {normalize_name(line)} "
@@ -91,9 +103,15 @@ class PlayerIndex:
                         hits.append((pos, pid))
                 if hits:
                     break      # 找到全名就不再用縮寫比對，避免重複
+            pos_m = re.match(r"\s*([A-Za-z]{2,4})\s+-\s+([A-Z,]+)", nxt)
             for _, pid in sorted(hits):
                 seen.add(pid)
                 found.append((pid, status))
+                if pos_m and len(hits) == 1:
+                    self.yahoo_pos[pid] = [x for x in pos_m.group(2).split(",") if x in _POS]
+                    team = normalize_team(pos_m.group(1))
+                    if team in TEAM_NAMES_TW:
+                        self.yahoo_team[pid] = team
         return found
 
 
@@ -119,7 +137,8 @@ class ManualSource:
 
     def _player(self, pid: str, status: str) -> Player:
         r = self.index.latest[pid]
-        return Player(key=f"manual.p.{pid}", name=r["name"], team=r["team"],
+        team = getattr(self.index, "yahoo_team", {}).get(pid) or r["team"]
+        return Player(key=f"manual.p.{pid}", name=r["name"], team=team,
                       positions=self.index.positions_of(pid), status=status,
                       selected_position="IL" if status in {"INJ", "O"} else "BN")
 

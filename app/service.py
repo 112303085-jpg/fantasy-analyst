@@ -10,6 +10,7 @@ from app.analytics.allplay import all_play, averages_vs_league
 from app.data.names import normalize_name
 from app.analytics.gscore import GAMES_PER_WEEK, GScoreModel, build_pool
 from app.analytics.matchup import Simulator
+from app.analytics.planner import make_plan, strengths
 from app.analytics.projection import build_projections, scale_minutes
 from app.analytics.roles import minute_adjustments, recently_absent
 from app.analytics.streaming import (StreamContext, category_status, describe_move, evaluate,
@@ -281,29 +282,21 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
     matchup["games_left"]["opp"] = sum(counted_games(opp.players, res["games_by_date"],
                                                      league.settings.roster_slots, vals, today).values())
 
-    moves = []
-    by_add: dict[str, list] = defaultdict(list)
-    for mv in res["moves"]:          # 已依勝率提升排序
-        by_add[mv["add"].key].append(mv)
-    for mv in res["moves"]:
-        if mv["add"].key not in by_add:
-            continue
-        alts = by_add.pop(mv["add"].key)[1:3]     # 同一位自由球員，其他也不錯的丟人選擇
-        d = describe_move(mv, base["probs"], punts)
-        moves.append({
-            "add": _player_row(mv["add"], model, punts),
-            "drop": _player_row(mv["drop"], model, punts),
-            "add_games": labels(mv["add"].team, mv["add_games"]),
-            "drop_games": labels(mv["drop"].team, mv["drop_games"]),
-            "drop_plays_target": mv.get("drop_plays_target", False),
-            "before": _objective_view(base["rank"], scoring), "after": _objective_view(mv["rank"], scoring),
-            "after_true": _objective_view(mv["true"], scoring),
-            "delta": round(mv["rank"]["objective"] - base["rank"]["objective"], 4),
-            "alt_drops": [{"name": a["drop"].name, "after": _objective_view(a["rank"], scoring)} for a in alts],
-            **d,
+    # 本週換人計畫（沒限制：每天一位；有限制：哪幾天撿誰丟誰）
+    plan = make_plan(ctx, model)
+    final_view = {"probs": plan["final_probs"]}
+    cat_changes = describe_move(final_view, plan["base_probs"], punts)
+    steps = []
+    for st in plan["steps"]:
+        mv = st["move"]
+        steps.append({
+            "day": mv.day.isoformat(), "day_label": day_label(mv.day),
+            "add": _player_row(mv.add, model, punts), "drop": _player_row(mv.drop, model, punts),
+            "strengths": strengths(model, mv.add, punts),
+            "add_games": labels(mv.add.team, [d for d in plan["days"] if d >= mv.day and mv.add.team in res["games_by_date"].get(d, set())]),
+            "alts": [{"name": a.name, "team_tw": team_name_tw(a.team)} for a in st["alts"]],
+            "before": _objective_view(st["before"], scoring), "after": _objective_view(st["after"], scoring),
         })
-        if len(moves) >= 8:
-            break
 
     punt_rows = []
     for r in weekly_punt_suggestions(res, scoring, punts):
@@ -316,17 +309,14 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
         })
     return {
         "matchup": matchup,
-        "streaming": {"moves": moves, "effective_date": res["effective_date"].isoformat(),
+        "streaming": {"daily": plan["daily"], "move_limit": cfg.get("move_limit"),
+                      "steps": steps, "base": _objective_view(plan["base"], scoring),
+                      "final": _objective_view(plan["final"], scoring),
+                      "helped": cat_changes["helped"], "hurt": cat_changes["hurt"],
+                      "slots": [p.name for p in plan["slots"]],
                       "protected": [p.name for p in mine.players if p.key in ctx.protect_keys],
-                      "protect_own": cfg.get("protect_own"), "protect_pct": cfg.get("protect_pct"),
-                      "daily": res["daily"], "move_limit": cfg.get("move_limit"),
-                      "stream_slots": int(cfg.get("stream_slots") or 3),
-                      "target_day": res["target_day"].isoformat() if res["target_day"] else None,
-                      "target_label": day_label(res["target_day"]),
-                      "days": [{"date": d.isoformat(), "label": day_label(d)} for d in res["days"]],
                       "no_free_agents": not league.free_agents,
-                      "add_effective": cfg["add_effective"], "base": _objective_view(base["rank"], scoring),
-                      "candidates_considered": len({mv["add"].key for mv in res["moves"]})},
+                      "add_effective": cfg["add_effective"]},
         "weekly_punts": punt_rows,
     }
 

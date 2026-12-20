@@ -283,56 +283,41 @@ function renderMatchup() {
 
 function renderStreaming() {
   const d = state.data, s = d.streaming;
-  if (!s) { $("tab-streaming").innerHTML = `<div class="card empty">目前沒有進行中的對戰，無法計算 streaming 推薦。</div>`; return; }
-  const P = punts();
+  if (!s) { $("tab-streaming").innerHTML = `<div class="card empty">目前沒有進行中的對戰。</div>`; return; }
   if (s.no_free_agents) {
-    $("tab-streaming").innerHTML = `<div class="card empty">還沒有自由球員名單：請到「貼上名單」分頁，貼上 Yahoo 的自由球員頁（Players → 篩選 Free Agents），系統只會從那份名單裡推薦。</div>`;
+    $("tab-streaming").innerHTML = `<div class="card empty">還沒有自由球員名單：到「貼上名單」貼上 Yahoo 的自由球員頁。</div>`;
     return;
   }
   const catName = { "FG%": "FG%", "FT%": "FT%", "3PTM": "三分", PTS: "得分", REB: "籃板", AST: "助攻", ST: "抄截", BLK: "阻攻", TO: "失誤" };
   const chip = (h, hurt) => `<span class="chip ${h.punted ? "muted" : hurt ? "hurt" : ""}">${catName[h.cat] || h.cat} ${pctStr(h.before)} → ${pctStr(h.after)}</span>`;
-  const reason = (notes) => (notes || []).filter((n) => n.delta >= 2).slice(0, 2).map((n) => n.type === "return"
-    ? `${esc(n.player)} 復出，上場時間少 ${Math.abs(n.delta)} 分鐘`
-    : `${esc(n.player)} 缺陣，預估多打 ${n.delta} 分鐘`).join("；");
-  const sorted = [...s.moves].sort((a, b) => b.after.p_win - a.after.p_win || b.after.objective - a.after.objective);
-  const moves = sorted.length ? sorted.map((mv, i) => {
-    const helped = mv.helped.filter((h) => !h.punted).slice(0, 3), hurt = mv.hurt.filter((h) => !h.punted).slice(0, 2);
-    const why = reason(mv.add.notes);
-    const alt = (mv.alt_drops || []).length ? `<div class="meta">也可以改丟：${mv.alt_drops.map((a) => `${esc(a.name)}（${objText(a.after)}）`).join("、")}</div>` : "";
-    return `<div class="move">
-      <div class="move-head"><div class="who">${i + 1}. 撿 <span class="add">${esc(mv.add.name)}</span>${statusBadge(mv.add.status)}　丟 <span class="drop">${esc(mv.drop.name)}</span></div>
-        <div class="delta">${objDelta(mv.before, mv.after)}</div></div>
-      <div class="meta">${esc(mv.add.team_tw)} · ${esc((mv.add.positions || []).join("/"))} · 預估 ${mv.add.minutes} 分鐘${mv.add.own != null ? ` · 持有率 ${Math.round(mv.add.own)}%` : ""}${mv.drop.own != null ? `；${esc(mv.drop.name)} 持有率 ${Math.round(mv.drop.own)}%` : ""}${s.daily
-        ? (mv.drop_plays_target ? `；${esc(mv.drop.name)} 當天也有比賽` : `；${esc(mv.drop.name)} 當天沒有比賽`)
-        : ""}</div>
-      <div class="chips">${helped.length ? `<span class="chip-l">加強</span>${helped.map((h) => chip(h, false)).join("")}` : ""}${hurt.length ? `<span class="chip-l">變弱</span>${hurt.map((h) => chip(h, true)).join("")}` : ""}</div>
-      ${why ? `<div class="note">${why}</div>` : ""}${alt}</div>`;
-  }).join("") : `<p class="empty">自由球員裡沒有比現在名單更好的人，這週不用換。</p>`;
+  const helped = (s.helped || []).filter((h) => !h.punted), hurt = (s.hurt || []).filter((h) => !h.punted);
+  const mode = s.daily ? "每天 stream" : `每週 ${s.move_limit} 次`;
+  const injury = (notes) => (notes || []).filter((n) => n.type !== "return" && n.delta >= 2).slice(0, 1)
+    .map((n) => `<div class="meta">${esc(n.player)} 缺陣，預估多打 ${n.delta} 分鐘</div>`).join("");
+  const rows = s.steps.map((x) => `<tr>
+      <td class="l"><b>${esc(x.day_label || x.day)}</b></td>
+      <td class="l"><span class="add">${esc(x.add.name)}</span>${statusBadge(x.add.status)}
+        <div class="meta">${esc(x.add.team_tw)} · ${esc((x.add.positions || []).join("/"))} · ${x.add.minutes} 分鐘${x.add.own != null ? ` · 持有 ${Math.round(x.add.own)}%` : ""}${s.daily ? "" : ` · 這週 ${x.add_games.length} 場`}</div>${injury(x.add.notes)}</td>
+      <td class="l"><span class="drop">${esc(x.drop.name)}</span></td>
+      <td class="l">${x.strengths.map((c) => `<span class="chip">${catName[c] || c}</span>`).join(" ")}</td>
+      ${s.daily ? `<td class="l meta">${x.alts.map((a) => esc(a.name)).join("、") || "–"}</td>`
+        : `<td>${pctStr(x.before.p_win)} → <b>${pctStr(x.after.p_win)}</b></td>`}
+    </tr>`).join("");
+  const table = s.steps.length ? `<div class="table-wrap"><table class="plan">
+      <thead><tr><th class="l">日期</th><th class="l">撿</th><th class="l">丟</th><th class="l">加強類別</th>${s.daily ? `<th class="l">備選</th>` : `<th>本週勝率</th>`}</tr></thead>
+      <tbody>${rows}</tbody></table></div>`
+    : `<p class="empty">自由球員裡沒有能讓勝率變高的人，這週不用換。</p>`;
   const q = d.questionable || [];
-  const qHtml = q.length ? `<div class="card"><h2>可能受惠（尚未確定）</h2>
-      <p class="sub">下面這些主力正在每日觀察。如果他不打，同隊的這幾位自由球員上場時間會變多，可以先留意。</p>
-      ${q.map((g) => `<div class="move"><div class="who"><b>${esc(g.star)}</b>${g.team_tw ? `（${esc(g.team_tw)}）` : ""}<span class="badge warn">每日觀察</span></div>
-        <div class="chips">${g.beneficiaries.map((b) => `<span class="chip">${esc(b.name)}：${b.minutes_now} → ${(b.minutes_now + b.delta).toFixed(1)} 分鐘</span>`).join("")}</div></div>`).join("")}
+  const qHtml = q.length ? `<div class="card"><h2>可能受惠（每日觀察中）</h2>
+      ${q.map((g) => `<div class="qrow"><b>${esc(g.star)}</b>${g.team_tw ? `<span class="meta">（${esc(g.team_tw)}）</span>` : ""} 不打的話：
+        ${g.beneficiaries.map((b) => `<span class="chip">${esc(b.name)} ${b.minutes_now} → ${(b.minutes_now + b.delta).toFixed(1)} 分鐘</span>`).join(" ")}</div>`).join("")}
     </div>` : "";
-  const eff = s.add_effective === "same" ? "撿人當天生效" : "撿人隔天生效";
   $("tab-streaming").innerHTML = `
-    <div class="card"><h2>Streaming 推薦</h2>
-      ${s.daily ? `<p class="sub">沒有換人次數限制：每天 streaming。只看你選的那一天撿誰最好，之後幾天那個位置也會繼續換人，所以不比場數；只會丟名單裡最弱的 ${s.stream_slots || 3} 位。</p>
-      <div class="opts daypick">${(s.days || []).map((x) => `<button class="btn ${x.date === s.target_day ? "primary" : ""}" data-day="${x.date}">${esc(x.label || x.date)}</button>`).join("")}</div>`
-        : `<p class="sub">每週最多換 ${s.move_limit} 次：撿來的人會留到週末，所以看整週。</p>`}
-      ${s.daily && sorted.length ? `<div class="note"><b>建議把 ${esc(sorted[0].drop.name)} 的位置拿來每天 stream</b>：本週勝率 ${pctStr(s.base.p_win)} → ${pctStr(sorted[0].after.p_win)}。
-        下面是 ${esc(s.target_label || "")} 撿誰最好（差距不大時，挑你看得順眼的就好）。</div>` : ""}
-      <p class="sub">目前${objText(s.base)}。下面依「換完之後的本週勝率」排序${s.daily ? `，只列 ${esc(s.target_label || "")} 有比賽的自由球員` : ""}，每位只列最好的丟人選擇（${eff}${P.size ? `；已 punt：${[...P].join("、")}` : ""}）。</p>
-      ${(s.protected || []).length ? `<p class="sub">不會被建議丟掉的人（百分位數 ${s.protect_pct} 以上、ESPN 持有率 ${s.protect_own}% 以上，或你鎖定的核心球員）：${s.protected.map(esc).join("、")}。可以在「設定」調整。</p>` : ""}
-      ${moves}</div>${qHtml}`;
-  document.querySelectorAll("#tab-streaming [data-day]").forEach((b) => b.onclick = async () => {
-    try {
-      await api(`/api/settings/${encodeURIComponent(state.leagueKey)}`, { method: "POST", body: JSON.stringify({ stream_day: b.dataset.day }) });
-      state.settings.stream_day = b.dataset.day;
-      await loadLeague(true);
-      document.querySelector('button[data-tab="streaming"]')?.click();
-    } catch (e) { showError(e.message); }
-  });
+    <div class="card"><h2>本週換人計畫 <span class="badge accent">${mode}</span></h2>
+      <div class="kpis"><div class="kpi"><div class="v">${pctStr(s.base.p_win)} → ${pctStr(s.final.p_win)}</div><div class="l">照計畫做的本週勝率</div></div>
+        <div class="kpi"><div class="l">加強</div><div class="chips">${helped.map((h) => chip(h, false)).join("") || "–"}</div>
+          ${hurt.length ? `<div class="l" style="margin-top:6px">變弱</div><div class="chips">${hurt.map((h) => chip(h, true)).join("")}</div>` : ""}</div></div>
+      <div style="margin-top:12px">${table}</div></div>${qHtml}`;
 }
 
 function renderAllplay() {

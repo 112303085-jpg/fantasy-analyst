@@ -32,18 +32,19 @@ def test_demo_flow(tmp_path, monkeypatch):
     r2 = c.get(f"/api/league/{key}?refresh=1").json()
     assert r2["settings"]["punts"] == ["AST", "FT%"]
 
-    # 沒有換人限制 → 每日 streaming：只列目標那天有比賽的自由球員
+    # 沒有換人限制 → 每天一位 streamer，每一步都在不同天
     st = r2["streaming"]
     assert st["daily"] is True and st["move_limit"] is None
-    if st["days"]:
-        day = st["days"][-1]["date"]
-        c.post(f"/api/settings/{key}", json={"stream_day": day})
-        st2 = c.get(f"/api/league/{key}?refresh=1").json()["streaming"]
-        assert st2["target_day"] == day
-    # 有換人限制 → 看整週
-    c.post(f"/api/settings/{key}", json={"move_limit": 4})
+    days = [x["day"] for x in st["steps"]]
+    assert len(days) == len(set(days))
+    if len(st["steps"]) > 1:      # 之後每天換掉的是前一天撿來的人
+        assert st["steps"][1]["drop"]["name"] == st["steps"][0]["add"]["name"]
+    # 有換人限制 → 最多 2 步，依日期排序
+    c.post(f"/api/settings/{key}", json={"move_limit": 2})
     st3 = c.get(f"/api/league/{key}?refresh=1").json()["streaming"]
-    assert st3["daily"] is False and st3["move_limit"] == 4
+    assert st3["daily"] is False and st3["move_limit"] == 2 and len(st3["steps"]) <= 2
+    assert [x["day"] for x in st3["steps"]] == sorted(x["day"] for x in st3["steps"])
+    assert st3["final"]["p_win"] >= st3["base"]["p_win"] - 0.02
 
     assert c.post("/api/persistent", json={"enabled": True}).status_code == 400   # 示範模式不行
     assert c.get("/api/status").status_code == 200

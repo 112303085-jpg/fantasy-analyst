@@ -60,6 +60,14 @@ def test_extract_yahoo_copied_page():
     assert found[2][1] == "INJ"
 
 
+def test_yahoo_positions_and_team():
+    idx = PlayerIndex(_logs())
+    idx.extract(YAHOO_COPY)
+    assert idx.positions_of("4") == ["PF", "F", "Util", "C"]     # 照 Yahoo 寫的 PF,C
+    assert idx.positions_of("2") == ["SF", "F", "Util"]
+    assert idx.yahoo_team["4"] == "MEM"
+
+
 def test_manual_league_data():
     src = ManualSource({"my_text": "Nikola Jokić Den", "opp_text": "Jaren Jackson Jr. Mem", "week_start": "2026-12-14"},
                        _logs(), [], date(2026, 12, 17))
@@ -96,6 +104,6 @@ def test_local_mode_api(tmp_path, monkeypatch):
     assert len(r["found"]["my_text"]) == 13 and len(r["found"]["opp_text"]) == 13
     res = c.get("/api/league/manual?refresh=1").json()
     assert res["league"]["manual"] and len(res["overview"]["players"]) == 13
-    assert "matchup" in res and res["streaming"]["no_free_agents"] is True and res["streaming"]["moves"] == []
+    assert "matchup" in res and res["streaming"]["no_free_agents"] is True and res["streaming"]["steps"] == []
     page = c.get("/auth/login").text
     assert "Client ID" in page or "授權碼" in page
