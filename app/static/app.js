@@ -271,7 +271,7 @@ function renderMatchup() {
   const puntCards = wp.map((r, i) => `<div class="move"><div class="move-head">
       <div class="who">放掉 <b>${r.punt.map((c) => CN[c] || c).join("、")}</b></div>
       <div class="delta">${objDelta(r.baseline, r.after)} <button class="btn primary" data-apply-punt="${i}">套用</button></div></div>
-      ${r.helped.length || r.hurt.length ? `<div class="chips">${r.helped.length ? `<span class="chip-l">其他類別</span>${r.helped.map((h) => pchip(h)).join("")}` : ""}${r.hurt.length ? `<span class="chip-l">放掉的</span>${r.hurt.map((h) => pchip(h, true)).join("")}` : ""}</div>` : ""}
+      ${r.helped.length || r.hurt.length ? `<div class="chips">${r.helped.length ? `<span class="chip-l">變強</span>${r.helped.map((h) => pchip(h)).join("")}` : ""}${r.hurt.length ? `<span class="chip-l">變弱</span>${r.hurt.map((h) => pchip(h, true)).join("")}` : ""}</div>` : ""}
       ${r.steps.length ? `<div class="meta">換人計畫會改成：${r.steps.map((x) => `${esc(x.day_label)} 撿 ${esc(x.add)} 丟 ${esc(x.drop)}`).join("；")}</div>` : ""}</div>`).join("");
   const status = `<table><tbody>
       <tr><td class="l">很難贏</td><td class="l">${pi.lost.length ? pi.lost.map(cp).join("、") : "–"}</td></tr>

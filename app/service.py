@@ -315,7 +315,7 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
             "punt": r["punt"], "baseline": _objective_view(plan["final"], scoring),
             "after": _objective_view(r["plan"]["final"], scoring),
             "helped": [h for h in ch["helped"] if h["cat"] not in r["punt"]][:4],
-            "hurt": ch["hurt"][:3], "steps": plan_steps(r["plan"]),
+            "hurt": [h for h in ch["hurt"] if h["cat"] not in r["punt"]][:3], "steps": plan_steps(r["plan"]),
         })
     punt_info = {"lost": [{"cat": c, "p": round(plan["final_probs"][c], 3)} for c in po["lost"]],
                  "safe": [{"cat": c, "p": round(plan["final_probs"][c], 3)} for c in po["safe"]],
