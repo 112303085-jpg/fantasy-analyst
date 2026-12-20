@@ -10,7 +10,7 @@ from app.analytics.allplay import all_play, averages_vs_league
 from app.data.names import normalize_name
 from app.analytics.gscore import GAMES_PER_WEEK, GScoreModel, build_pool
 from app.analytics.matchup import Simulator
-from app.analytics.planner import make_plan, strengths
+from app.analytics.planner import make_plan, punt_options, strengths
 from app.analytics.projection import build_projections, scale_minutes
 from app.analytics.roles import minute_adjustments, recently_absent
 from app.analytics.streaming import (StreamContext, category_status, describe_move, evaluate,
@@ -300,15 +300,27 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
             "before": _objective_view(st["before"], scoring), "after": _objective_view(st["after"], scoring),
         })
 
+    # 本週 punt：照計畫做之後還是很難贏的類別，放掉後重新排計畫比比看
+    po = punt_options(ctx, model, plan)
+
+    def plan_steps(pl, n=3):
+        return [{"day_label": day_label(st["move"].day), "add": st["move"].add.name,
+                 "add_team_tw": team_name_tw(st["move"].add.team), "drop": st["move"].drop.name}
+                for st in pl["steps"][:n]]
+
     punt_rows = []
-    for r in weekly_punt_suggestions(res, scoring, punts):
-        mv = r["move"]
+    for r in po["suggested"][:2]:
+        ch = describe_move({"probs": r["plan"]["final_probs"]}, plan["final_probs"], frozenset())
         punt_rows.append({
-            "punt": r["punt"], "baseline": _objective_view(r["baseline"], scoring),
-            "after": _objective_view(r["true"], scoring),
-            "move": None if mv is None else {"add": mv["add"].name, "add_team_tw": team_name_tw(mv["add"].team),
-                                             "drop": mv["drop"].name},
+            "punt": r["punt"], "baseline": _objective_view(plan["final"], scoring),
+            "after": _objective_view(r["plan"]["final"], scoring),
+            "helped": [h for h in ch["helped"] if h["cat"] not in r["punt"]][:4],
+            "hurt": ch["hurt"][:3], "steps": plan_steps(r["plan"]),
         })
+    punt_info = {"lost": [{"cat": c, "p": round(plan["final_probs"][c], 3)} for c in po["lost"]],
+                 "safe": [{"cat": c, "p": round(plan["final_probs"][c], 3)} for c in po["safe"]],
+                 "tried": [{"punt": r["punt"], "p_win": round(r["plan"]["final"]["p_win"], 3)} for r in po["tried"]],
+                 "plan_p_win": round(plan["final"]["p_win"], 3)}
     return {
         "matchup": matchup,
         "streaming": {"daily": plan["daily"], "move_limit": cfg.get("move_limit"),
@@ -319,7 +331,7 @@ def _matchup_and_streaming(league, shared, model, cfg, scoring, punts, today, no
                       "protected": [p.name for p in mine.players if p.key in ctx.protect_keys],
                       "no_free_agents": not league.free_agents,
                       "add_effective": cfg["add_effective"]},
-        "weekly_punts": punt_rows,
+        "weekly_punts": punt_rows, "punt_info": punt_info,
     }
 
 

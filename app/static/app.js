@@ -264,12 +264,21 @@ function renderMatchup() {
       <td><div class="bar mid"><span style="width:${Math.round(p * 100)}%"></span></div></td><td>${pctStr(p)}</td>
       <td class="l"><span class="badge ${cls}">${st}</span></td></tr>`;
   }).join("");
-  const wp = d.weekly_punts || [];
-  const puntHtml = wp.length ? wp.map((r) => `<div class="move"><div class="move-head">
-      <div class="who">本週放掉 <b>${r.punt.join("、")}</b></div><div class="delta">${objDelta(r.baseline, r.after)}</div></div>
-      <div class="meta">不額外放棄時，最好的換人可以到 ${objText(r.baseline)}；放掉之後可以到 ${objText(r.after)}。</div>
-      ${r.move ? `<div class="meta">做法：撿 ${esc(r.move.add)}（${esc(r.move.add_team_tw)}）、丟 ${esc(r.move.drop)}</div>` : ""}</div>`).join("")
-    : `<p class="empty">這週不需要額外放棄類別：照一般的 streaming 推薦就是最好的做法。</p>`;
+  const wp = d.weekly_punts || [], pi = d.punt_info || { lost: [], safe: [], tried: [] };
+  const CN = { "FG%": "FG%", "FT%": "FT%", "3PTM": "三分", PTS: "得分", REB: "籃板", AST: "助攻", ST: "抄截", BLK: "阻攻", TO: "失誤" };
+  const cp = (x) => `${CN[x.cat] || x.cat} ${pctStr(x.p)}`;
+  const pchip = (h, hurt) => `<span class="chip ${hurt ? "hurt" : ""}">${CN[h.cat] || h.cat} ${pctStr(h.before)} → ${pctStr(h.after)}</span>`;
+  const puntCards = wp.map((r, i) => `<div class="move"><div class="move-head">
+      <div class="who">放掉 <b>${r.punt.map((c) => CN[c] || c).join("、")}</b></div>
+      <div class="delta">${objDelta(r.baseline, r.after)} <button class="btn primary" data-apply-punt="${i}">套用</button></div></div>
+      ${r.helped.length || r.hurt.length ? `<div class="chips">${r.helped.length ? `<span class="chip-l">其他類別</span>${r.helped.map((h) => pchip(h)).join("")}` : ""}${r.hurt.length ? `<span class="chip-l">放掉的</span>${r.hurt.map((h) => pchip(h, true)).join("")}` : ""}</div>` : ""}
+      ${r.steps.length ? `<div class="meta">換人計畫會改成：${r.steps.map((x) => `${esc(x.day_label)} 撿 ${esc(x.add)} 丟 ${esc(x.drop)}`).join("；")}</div>` : ""}</div>`).join("");
+  const status = `<table><tbody>
+      <tr><td class="l">很難贏</td><td class="l">${pi.lost.length ? pi.lost.map(cp).join("、") : "–"}</td></tr>
+      <tr><td class="l">穩贏</td><td class="l">${pi.safe.length ? pi.safe.map(cp).join("、") : "–"}</td></tr>
+      ${pi.tried.length ? `<tr><td class="l">試算</td><td class="l">${pi.tried.map((t) => `放掉 ${t.punt.map((c) => CN[c] || c).join("、")} → ${pctStr(t.p_win)}`).join("；")}（不放掉：${pctStr(pi.plan_p_win)}）</td></tr>` : ""}
+    </tbody></table>`;
+  const puntHtml = (wp.length ? puntCards : `<p class="empty">這週不用額外放掉類別。</p>`) + status;
   $("tab-matchup").innerHTML = `
     <div class="card"><h2>${weekTitle}：${esc(m.my_team)} vs ${esc(m.opponent)}</h2>
       <p class="sub">${esc(m.week_range)} · 剩餘會算分的場次：我 ${m.games_left.mine} 場、對手 ${m.games_left.opp} 場</p>
@@ -278,7 +287,14 @@ function renderMatchup() {
     <div class="card"><h2>目前比數與各類別勝率</h2><p class="sub">勝率由剩下的賽程、每日先發格子與球員預測模擬 2,000 次算出。</p>
       <div class="table-wrap"><table><thead><tr><th class="l">類別</th><th>我</th><th>對手</th><th>勝率</th><th></th><th class="l">狀態</th></tr></thead>
       <tbody>${rows}</tbody></table></div></div>
-    <div class="card"><h2>本週 punt 建議</h2><p class="sub">依這週的對手和目前比數，試算放掉 0～2 類，看哪一種讓整週表現最好。</p>${puntHtml}</div>`;
+    <div class="card"><h2>本週 punt 建議</h2>${puntHtml}</div>`;
+  document.querySelectorAll("#tab-matchup [data-apply-punt]").forEach((b) => b.onclick = async () => {
+    const r = wp[Number(b.dataset.applyPunt)];
+    try {
+      await api(`/api/settings/${encodeURIComponent(state.leagueKey)}`, { method: "POST", body: JSON.stringify({ punts: [...new Set([...punts(), ...r.punt])] }) });
+      await loadLeague(true);
+    } catch (e) { showError(e.message); }
+  });
 }
 
 function renderStreaming() {

@@ -43,7 +43,9 @@ class Plan:
     moves: list[Move] = field(default_factory=list)
 
 
-def make_plan(ctx: StreamContext, model: GScoreModel) -> dict:
+def make_plan(ctx: StreamContext, model: GScoreModel, fast: bool = False) -> dict:
+    """fast=True：搜尋範圍小一點（給 punt 試算用），最後勝率仍用完整模擬次數。"""
+    cand_top, per_cat = (8, 1) if fast else (CAND_TOP, CAND_PER_CAT)
     games = upcoming_games(ctx.schedule, max(ctx.week_start, ctx.today_us), ctx.week_end, ctx.now)
     eff = ctx.today_us if ctx.add_effective == "same" else ctx.today_us + timedelta(days=1)
     days = sorted(d for d in games if d >= eff)
@@ -52,7 +54,7 @@ def make_plan(ctx: StreamContext, model: GScoreModel) -> dict:
     cur_me, cur_opp = current_vector(ctx.current_me), current_vector(ctx.current_opp)
     opp_counts = counted_games(ctx.opp_players, games, ctx.roster_slots, values, ctx.today_us)
     rem_opp = remaining_dist(ctx.opp_players, opp_counts)
-    search_sim, final_sim = Simulator(n=SEARCH_SIMS), Simulator()
+    search_sim, final_sim = Simulator(n=300 if fast else SEARCH_SIMS), Simulator()
 
     def plays(p: Player, d: date) -> bool:
         return p.team in games.get(d, set()) and not is_out_on(p, d, ctx.today_us)
@@ -101,10 +103,10 @@ def make_plan(ctx: StreamContext, model: GScoreModel) -> dict:
 
     def candidates(pool: list[Player]) -> list[Player]:
         chosen: dict[str, Player] = {}
-        for p in sorted(pool, key=lambda p: values.get(p.key, 0), reverse=True)[:CAND_TOP]:
+        for p in sorted(pool, key=lambda p: values.get(p.key, 0), reverse=True)[:cand_top]:
             chosen[p.key] = p
         for cat in rank_cats:
-            for p in sorted(pool, key=lambda p: model.cat_g(p.proj, cat), reverse=True)[:CAND_PER_CAT]:
+            for p in sorted(pool, key=lambda p: model.cat_g(p.proj, cat), reverse=True)[:per_cat]:
                 chosen.setdefault(p.key, p)
         return list(chosen.values())
 
@@ -199,3 +201,31 @@ def strengths(model: GScoreModel, p: Player, punts, top: int = 3) -> list[str]:
     # 「少失誤」對低使用率的人很常見、參考價值低，排在最後
     ranked = sorted(gs, key=lambda x: (x[0] != "TO", x[1]), reverse=True)
     return [c for c, g in ranked if g > 0.2][:top]
+
+
+LOST, SAFE = 0.25, 0.85
+
+
+def punt_options(ctx: StreamContext, model: GScoreModel, plan: dict, max_combos: int = 4) -> dict:
+    """本週 punt 建議：照計畫做之後還是很難贏的類別，試著放掉，重新排一次換人計畫比比看。"""
+    probs = plan["final_probs"]
+    free = [c for c in CATEGORIES if c not in ctx.punts]
+    lost = sorted((c for c in free if probs[c] <= LOST), key=lambda c: probs[c])
+    safe = [c for c in free if probs[c] >= SAFE]
+    combos: list[tuple[str, ...]] = [(c,) for c in lost[:3]]
+    if len(lost) >= 2:
+        combos.append(tuple(lost[:2]))
+    combos = combos[:max_combos]
+
+    def key(summary: dict) -> float:
+        return summary["objective"]
+
+    base = plan["final"]
+    rows = []
+    for combo in combos:
+        alt = make_plan(replace(ctx, punts=frozenset(ctx.punts) | set(combo)), model, fast=True)
+        gain = key(alt["final"]) - key(base)
+        rows.append({"punt": list(combo), "plan": alt, "gain": gain})
+    rows.sort(key=lambda r: r["gain"], reverse=True)
+    good = [r for r in rows if r["gain"] > 0.008 and r["plan"]["final"]["p_win"] >= base["p_win"] - 0.01]
+    return {"lost": lost, "safe": safe, "tried": rows, "suggested": good}
